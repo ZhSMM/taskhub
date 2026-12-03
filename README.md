@@ -1,5 +1,11 @@
 # TaskHub · Spring Boot 4 后台示例系统
 
+[![CI](https://github.com/ZhSMM/taskhub/actions/workflows/ci.yml/badge.svg)](https://github.com/ZhSMM/taskhub/actions/workflows/ci.yml)
+[![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)](https://openjdk.org/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2.0-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
+[![Maven](https://img.shields.io/badge/Maven-3.9%2B-C71A37?logo=apachemaven&logoColor=white)](https://maven.apache.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 > 一个用来**系统学一遍 Java 后端**的示例工程：单体分层架构，把企业后台开发里 90% 的通用能力
 > （认证鉴权、CRUD、分页、参数校验、统一异常、审计日志、乐观锁、测试、可观测）一次串起来。
 >
@@ -289,3 +295,28 @@ DELETE FROM biz_task; DELETE FROM biz_task_comment; DELETE FROM sys_audit_log;
 8. `src/test/` → 搞懂三层测试各自的边界
 
 每一层要回答的问题见 [`docs/BEGINNER.md`](docs/BEGINNER.md) 末尾的「自测题」。
+
+---
+
+## 十、持续集成（CI）
+
+推送到 `main` 或提 PR 时，GitHub Actions 会在 Ubuntu + JDK 21 上自动跑一遍编译和测试：
+
+```
+.github/workflows/ci.yml
+```
+
+- 用 `actions/setup-java` 的 `cache: maven` 缓存依赖，第二次跑快很多
+- 用工程自带的 `./mvnw`，不依赖 runner 上预装的 Maven 版本
+- 测试报告（surefire-reports）以 artifact 形式上传，失败时能在网页上直接看
+
+看运行结果：仓库页面的 **Actions** 标签，或
+`gh run list --repo ZhSMM/taskhub`。
+
+本地跑和 CI 跑的是同一套命令，所以「本地绿、CI 」基本不会发生。
+
+---
+
+## 十一、许可证
+
+[MIT](LICENSE) —— 可自由用于学习、二次开发和商业项目，保留版权声明即可。

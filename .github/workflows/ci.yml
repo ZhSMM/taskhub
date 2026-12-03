@@ -1,0 +1,61 @@
+# ============================================================================
+# TaskHub 持续集成流水线
+# ----------------------------------------------------------------------------
+# 作用：每次往 main 推代码、或提 PR 时，自动在 GitHub 的 Ubuntu 机器上
+#       编译工程并跑全部测试。测试挂了 PR 就合不进来，避免「本地能跑、线上炸」。
+#
+# 关键设计：
+#   1) 用 actions/setup-java 的 cache: maven 缓存依赖，第二次跑就快了
+#   2) 用工程自带的 ./mvnw（不依赖 runner 上预装的 Maven 版本）
+#   3) 测试报告用 artifact 上传，失败时可以在网页上直接看日志
+#
+# 【踩坑提醒】mvnw 在 Windows 上提交时可能丢掉「可执行位」，
+#   所以这里显式 chmod +x，否则会报 Permission denied。
+# ============================================================================
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  # 允许在网页上手动触发一次
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: 编译并测试（JDK 21）
+    runs-on: ubuntu-latest
+
+    # 最小权限：只读代码。开源项目默认 token 权限更大，这里收紧一下
+    permissions:
+      contents: read
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 配置 JDK 21
+        uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          # 缓存 ~/.m2 里的依赖，避免每次重新下载
+          cache: maven
+
+      - name: 恢复 mvnw 的可执行权限
+        run: chmod +x ./mvnw
+
+      - name: 编译 + 运行全部测试
+        # verify = 编译 → 打包 → 跑测试（比 test 更完整，能顺带验证 jar 能打出来）
+        run: ./mvnw -B verify
+
+      - name: 上传测试报告
+        # always()：即使测试失败也要上传，否则最需要看报告的时候恰恰拿不到
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/
+          retention-days: 7
+          if-no-files-found: ignore
