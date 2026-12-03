@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TaskHub · Spring Boot 4 后台示例系统设计</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f7f5f0; --card:#ffffff; --line:#e9e3d6; --line-soft:#f0ebe0;
+  --ink:#14171e; --ink-2:#3a4256; --muted:#7c7a72;
+  --primary:#2f6f5e; --primary-soft:rgba(47,111,94,.08); --primary-line:rgba(47,111,94,.28);
+  --warn:#b06367; --warn-soft:rgba(176,99,103,.09);
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:'Outfit','PingFang SC','Microsoft YaHei',sans-serif;
+  font-size:15px; line-height:1.6; -webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:""; position:fixed; inset:0; pointer-events:none; z-index:0;
+  background:
+    radial-gradient(760px 420px at 8% -6%, rgba(47,111,94,.055), transparent 62%),
+    radial-gradient(680px 380px at 96% 4%, rgba(201,123,63,.05), transparent 60%);
+}
+.wrap{position:relative; z-index:1; max-width:1080px; margin:0 auto; padding:40px 24px 72px}
+h1,h2,h3{font-family:'DM Serif Display','Songti SC',serif; font-weight:400; letter-spacing:-.005em; margin:0}
+h1{font-size:34px; line-height:1.25}
+h2{font-size:24px; margin-bottom:6px}
+h3{font-size:18px; font-family:'Outfit',sans-serif; font-weight:600}
+p{margin:0 0 10px}
+.lead{color:var(--ink-2); font-size:16px; max-width:72ch}
+.kicker{font-family:'JetBrains Mono',monospace; font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:var(--primary); margin-bottom:10px}
+section{margin-top:52px}
+.sub{color:var(--muted); font-size:14px; margin-bottom:18px}
+.grid{display:grid; gap:14px}
+.g2{grid-template-columns:repeat(2,1fr)}
+.g4{grid-template-columns:repeat(4,1fr)}
+.card{background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px 20px;
+  box-shadow:0 2px 8px rgba(0,0,0,.04); transition:transform .2s ease, box-shadow .2s ease}
+.card:hover{transform:translateY(-2px); box-shadow:0 4px 16px -2px rgba(0,0,0,.07)}
+.fact b{display:block; font-size:26px; font-weight:600; letter-spacing:-.02em; color:var(--primary); line-height:1.2}
+.fact span{display:block; font-size:13px; color:var(--muted); margin-top:4px}
+.hero{display:grid; grid-template-columns:1.35fr .9fr; gap:28px; align-items:start}
+.hero-card{background:var(--card); border:1px solid var(--line); border-radius:18px; padding:22px 24px;
+  box-shadow:0 4px 16px -2px rgba(0,0,0,.06)}
+.rule{display:grid; gap:10px}
+.layer{border:1px solid var(--line); border-radius:12px; padding:12px 16px; background:var(--card)}
+.layer .lh{display:flex; align-items:baseline; gap:10px; flex-wrap:wrap}
+.layer .lt{font-weight:600; font-size:15px}
+.layer .ld{font-size:13px; color:var(--muted)}
+.layer .desc{font-size:13px; color:var(--ink-2); margin-top:2px}
+.tag{font-family:'JetBrains Mono',monospace; font-size:11px; padding:2px 8px; border-radius:999px;
+  border:1px solid var(--primary-line); color:var(--primary); background:var(--primary-soft)}
+.arrow{text-align:center; color:var(--primary); font-size:13px; line-height:1; padding:2px 0}
+.flow{display:flex; align-items:stretch; gap:0; flex-wrap:wrap}
+.node{flex:1 1 150px; min-width:132px; background:var(--card); border:1px solid var(--line); border-radius:12px;
+  padding:12px 14px; font-size:13px}
+.node .nt{font-weight:600; margin-bottom:3px; font-size:13.5px}
+.node .nd{color:var(--muted); font-size:12px; line-height:1.45}
+.chev{flex:0 0 26px; align-self:center; text-align:center; color:var(--primary); font-size:16px}
+table{width:100%; border-collapse:collapse; font-size:13.5px; background:var(--card);
+  border:1px solid var(--line); border-radius:14px; overflow:hidden}
+th{text-align:left; font-weight:600; font-size:12.5px; letter-spacing:.02em; color:var(--muted);
+  padding:10px 14px; border-bottom:1px solid var(--line); background:#fbfaf6}
+td{padding:10px 14px; border-bottom:1px solid var(--line-soft); color:var(--ink-2); vertical-align:top}
+tr:last-child td{border-bottom:none}
+td code, p code, li code{font-family:'JetBrains Mono',monospace; font-size:12.5px;
+  background:var(--primary-soft); color:var(--primary); padding:1px 5px; border-radius:5px}
+.mono{font-family:'JetBrains Mono',monospace}
+pre{background:#20242c; color:#e8e6e0; border-radius:14px; padding:16px 18px; overflow-x:auto;
+  font-family:'JetBrains Mono',monospace; font-size:12.5px; line-height:1.65; margin:0}
+pre .k{color:#7fd1b9} pre .s{color:#e5c07b} pre .c{color:#8b93a5} pre .n{color:#9ecbff}
+.timeline{list-style:none; padding:0; margin:0; position:relative}
+.timeline::before{content:""; position:absolute; left:8px; top:8px; bottom:10px; width:2px; background:var(--primary); opacity:.32}
+.timeline li{position:relative; padding:0 0 18px 32px}
+.timeline li:last-child{padding-bottom:0}
+.timeline li::before{content:""; position:absolute; left:2px; top:5px; width:14px; height:14px; border-radius:50%;
+  background:var(--bg); border:2px solid var(--primary)}
+.timeline .st{font-weight:600; font-size:14.5px}
+.timeline .sd{font-size:13px; color:var(--ink-2)}
+.timeline .sm{font-size:12.5px; color:var(--muted); margin-top:2px}
+.warnbox{background:var(--warn-soft); border:1px solid rgba(176,99,103,.24); border-radius:14px; padding:16px 18px}
+.warnbox h3{color:var(--warn); margin-bottom:8px; display:flex; align-items:center; gap:8px}
+.warnbox ol{margin:0; padding-left:20px; font-size:13.5px; color:var(--ink-2)}
+.warnbox li{margin-bottom:5px}
+.kv{display:grid; grid-template-columns:118px 1fr; row-gap:8px; column-gap:16px; margin:0; font-size:13.5px}
+.kv dt{color:var(--muted); border-bottom:1px dashed var(--line); padding-bottom:7px}
+.kv dd{margin:0; border-bottom:1px dashed var(--line); padding-bottom:7px; color:var(--ink-2)}
+.pillrow{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px}
+.pill{font-size:12px; padding:4px 10px; border-radius:999px; background:var(--primary-soft);
+  color:var(--primary); border:1px solid var(--primary-line)}
+.chip-warn{background:var(--warn-soft); color:var(--warn); border-color:rgba(176,99,103,.24)}
+.er-note{font-size:12.5px; color:var(--muted); margin-top:8px}
+footer{margin-top:56px; padding-top:18px; border-top:1px solid var(--line); color:var(--muted); font-size:12.5px;
+  display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px}
+.icon{width:18px; height:18px; stroke:currentColor; stroke-width:2; fill:none; stroke-linecap:round; stroke-linejoin:round}
+.sechead{display:flex; align-items:center; gap:9px; margin-bottom:2px}
+@media (max-width:900px){
+  .hero{grid-template-columns:1fr}
+  .g4{grid-template-columns:repeat(2,1fr)}
+  .g2{grid-template-columns:1fr}
+  .chev{display:none}
+  .node{flex-basis:100%}
+}
+@media (max-width:560px){ .g4{grid-template-columns:1fr} h1{font-size:27px} }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <div>
+      <div class="kicker">Backend Learning Project · Design v1.0</div>
+      <h1>TaskHub：Spring Boot 4 后台示例系统</h1>
+      <p class="lead" style="margin-top:12px">
+        用 Java 后端最主流的框架 <b>Spring Boot</b> 搭一套企业后台示例工程：单体分层架构，
+        覆盖认证鉴权、CRUD、分页、参数校验、统一异常、审计日志、测试与可观测。
+        约 45 个 Java 文件，每个文件带入门级中文注释。
+      </p>
+      <div class="pillrow">
+        <span class="pill">Spring Boot 4.2.0</span>
+        <span class="pill">Java 21 LTS</span>
+        <span class="pill">Maven 3.9+</span>
+        <span class="pill">Spring MVC</span>
+        <span class="pill">Spring Data JPA</span>
+        <span class="pill">Spring Security 7 · JWT</span>
+        <span class="pill">Flyway</span>
+        <span class="pill">H2 → MySQL 8</span>
+        <span class="pill">Actuator · OpenAPI</span>
+      </div>
+    </div>
+    <div class="hero-card">
+      <h3 style="margin-bottom:10px">一句话选型结论</h3>
+      <p style="font-size:14px; color:var(--ink-2)">
+        选 <b>Spring Boot 4.2.0</b>：它是当前最新 GA，Spring Framework 7.1 基线，
+        Jackson 3 + 模块化 starter 是接下来几年的技术方向。
+      </p>
+      <p style="font-size:14px; color:var(--ink-2)">
+        不用 Gradle：本机 Gradle 8.13 低于 Boot 4 要求的 8.14；Maven 3.9.16 合格，
+        且是企业与国内教程最通用的构建工具。
+      </p>
+      <div style="height:1px; background:var(--line); margin:14px 0"></div>
+      <dl class="kv">
+        <dt>最新 GA</dt><dd class="mono">4.2.0 · 2026-11-19</dd>
+        <dt>支持中的线</dt><dd class="mono">4.2 / 4.1 / 4.0</dd>
+        <dt>3.5 状态</dt><dd>2026-06-30 已结束开源支持</dd>
+        <dt>Java 要求</dt><dd>最低 17，最高兼容 27（选 21）</dd>
+        <dt>目标读者</dt><dd>系统学一遍 Java 后端的人</dd>
+      </dl>
+    </div>
+  </header>
+
+  <section>
+    <div class="sechead">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M3 3h18v18H3z"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+      <h2>一、分层架构</h2>
+    </div>
+    <p class="sub">请求从上往下走，数据从下往上走；每一层只做自己该做的事。</p>
+    <div class="grid g2">
+      <div>
+        <div class="rule">
+          <div class="layer">
+            <div class="lh"><span class="lt">接口层 Controller</span><span class="tag">HTTP</span></div>
+            <div class="desc">取参 → 调 Service → 转 DTO/VO。不写业务，不碰实体。</div>
+          </div>
+          <div class="arrow">↓</div>
+          <div class="layer">
+            <div class="lh"><span class="lt">业务层 Service</span><span class="tag">@Transactional</span></div>
+            <div class="desc">业务规则、状态流转、权限校验、组装返回对象。</div>
+          </div>
+          <div class="arrow">↓</div>
+          <div class="layer">
+            <div class="lh"><span class="lt">数据层 Repository</span><span class="tag">JPA</span></div>
+            <div class="desc">继承 JpaRepository，方法名即查询，无需手写 SQL。</div>
+          </div>
+          <div class="arrow">↓</div>
+          <div class="layer">
+            <div class="lh"><span class="lt">实体层 Entity</span><span class="tag">POJO</span></div>
+            <div class="desc">与表结构映射，继承 BaseEntity（审计字段 / 逻辑删除 / 乐观锁）。</div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <h3 style="margin-bottom:10px">三条铁律（最容易犯的错）</h3>
+        <ol style="margin:0; padding-left:20px; font-size:14px; color:var(--ink-2)">
+          <li style="margin-bottom:6px">Controller 里<b>不写业务逻辑</b>，也不直接返回 Entity。</li>
+          <li style="margin-bottom:6px">Service 里<b>不出现 HTTP 概念</b>：不返回 ResponseEntity，只抛业务异常。</li>
+          <li>Entity <b>不直接给前端</b>：password_hash 这类内部字段必须用 VO 挡掉。</li>
+        </ol>
+        <div style="height:1px; background:var(--line); margin:16px 0"></div>
+        <h3 style="margin-bottom:8px">DTO / Entity / VO 三件套</h3>
+        <div class="kv">
+          <dt>Request DTO</dt><dd>接口入参，带校验注解</dd>
+          <dt>Entity</dt><dd>领域对象，对应数据库表</dd>
+          <dt>Response VO</dt><dd>接口出参，字段可控</dd>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M4 4h16v6H4z"/><path d="M4 14h9v6H4z"/><path d="M17 14h3v6h-3z"/></svg>
+      <h2>二、一次登录请求的完整流转</h2>
+    </div>
+    <p class="sub">Spring Security 的过滤链在 Controller 之前执行——理解这条链，就理解了鉴权发生在哪里。</p>
+    <div class="flow">
+      <div class="node"><div class="nt">客户端</div><div class="nd">POST /api/auth/login</div></div>
+      <div class="chev">›</div>
+      <div class="node"><div class="nt">JwtAuthenticationFilter</div><div class="nd">登录接口放行；其余请求解析 Token</div></div>
+      <div class="chev">›</div>
+      <div class="node"><div class="nt">AuthenticationProvider</div><div class="nd">UserDetailsService 取用户 → BCrypt 比对</div></div>
+      <div class="chev">›</div>
+      <div class="node"><div class="nt">JwtTokenProvider</div><div class="nd">签发 JWT（HS256，默认 2 小时）</div></div>
+      <div class="chev">›</div>
+      <div class="node"><div class="nt">Controller → Service</div><div class="nd">事务边界在这里</div></div>
+      <div class="chev">›</div>
+      <div class="node"><div class="nt">Repository → DB</div><div class="nd">Result&lt;T&gt; 包装后返回 JSON</div></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <svg class="icon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+      <h2>三、数据模型</h2>
+    </div>
+    <p class="sub">6 张表：3 张系统表（用户 / 角色 / 授权）+ 2 张业务表（任务 / 评论）+ 1 张审计表。</p>
+    <div class="card" style="padding:20px">
+      <svg viewBox="0 0 980 520" style="width:100%; height:auto; display:block" role="img" aria-label="ER 图">
+        <defs>
+          <style>
+            .tb{fill:#fff;stroke:#e9e3d6;stroke-width:1.5}
+            .tbt{fill:#14171e;font:600 13px 'Outfit','PingFang SC',sans-serif}
+            .tbc{fill:#7c7a72;font:11.5px 'JetBrains Mono',monospace}
+            .rel{stroke:#2f6f5e;stroke-width:1.4;fill:none}
+            .rl{font:11px 'Outfit','PingFang SC',sans-serif;fill:#2f6f5e}
+          </style>
+        </defs>
+
+        <!-- sys_user -->
+        <rect class="tb" x="20" y="24" width="220" height="150" rx="10"/>
+        <rect x="20" y="24" width="220" height="26" rx="10" fill="#2f6f5e" opacity=".08"/>
+        <text class="tbt" x="34" y="42" fill="#2f6f5e">sys_user</text>
+        <text class="tbc" x="34" y="66">id            PK</text>
+        <text class="tbc" x="34" y="84">username      UQ</text>
+        <text class="tbc" x="34" y="102">password_hash</text>
+        <text class="tbc" x="34" y="120">nickname</text>
+        <text class="tbc" x="34" y="138">status / deleted</text>
+        <text class="tbc" x="34" y="156">version / created_at</text>
+
+        <!-- sys_role -->
+        <rect class="tb" x="740" y="24" width="220" height="120" rx="10"/>
+        <rect x="740" y="24" width="220" height="26" rx="10" fill="#2f6f5e" opacity=".08"/>
+        <text class="tbt" x="754" y="42" fill="#2f6f5e">sys_role</text>
+        <text class="tbc" x="754" y="66">id            PK</text>
+        <text class="tbc" x="754" y="84">code          UQ</text>
+        <text class="tbc" x="754" y="102">name / description</text>
+        <text class="tbc" x="754" y="120">created_at / updated_at</text>
+
+        <!-- sys_user_role -->
+        <rect class="tb" x="400" y="150" width="220" height="104" rx="10"/>
+        <rect x="400" y="150" width="220" height="26" rx="10" fill="#c97b3f" opacity=".10"/>
+        <text class="tbt" x="414" y="168" fill="#c97b3f">sys_user_role</text>
+        <text class="tbc" x="414" y="192">user_id   PK,FK</text>
+        <text class="tbc" x="414" y="210">role_id   PK,FK</text>
+        <text class="tbc" x="414" y="232">UQ(user_id, role_id)</text>
+
+        <!-- biz_task -->
+        <rect class="tb" x="20" y="300" width="250" height="180" rx="10"/>
+        <rect x="20" y="300" width="250" height="26" rx="10" fill="#2f6f5e" opacity=".08"/>
+        <text class="tbt" x="34" y="318" fill="#2f6f5e">biz_task</text>
+        <text class="tbc" x="34" y="342">id            PK</text>
+        <text class="tbc" x="34" y="360">title / content</text>
+        <text class="tbc" x="34" y="378">status        TODO…DONE</text>
+        <text class="tbc" x="34" y="396">priority      LOW…URGENT</text>
+        <text class="tbc" x="34" y="414">creator_id    FK</text>
+        <text class="tbc" x="34" y="432">assignee_id   FK</text>
+        <text class="tbc" x="34" y="450">due_at / finished_at</text>
+        <text class="tbc" x="34" y="468">deleted / version</text>
+
+        <!-- biz_task_comment -->
+        <rect class="tb" x="400" y="330" width="240" height="140" rx="10"/>
+        <rect x="400" y="330" width="240" height="26" rx="10" fill="#2f6f5e" opacity=".08"/>
+        <text class="tbt" x="414" y="348" fill="#2f6f5e">biz_task_comment</text>
+        <text class="tbc" x="414" y="372">id            PK</text>
+        <text class="tbc" x="414" y="390">task_id       FK</text>
+        <text class="tbc" x="414" y="408">user_id       FK</text>
+        <text class="tbc" x="414" y="426">content</text>
+        <text class="tbc" x="414" y="444">created_at / deleted</text>
+
+        <!-- sys_audit_log -->
+        <rect class="tb" x="740" y="250" width="220" height="160" rx="10"/>
+        <rect x="740" y="250" width="220" height="26" rx="10" fill="#b06367" opacity=".09"/>
+        <text class="tbt" x="754" y="268" fill="#b06367">sys_audit_log</text>
+        <text class="tbc" x="754" y="292">id            PK</text>
+        <text class="tbc" x="754" y="310">user_id / username</text>
+        <text class="tbc" x="754" y="328">module / operation</text>
+        <text class="tbc" x="754" y="346">method / uri / params</text>
+        <text class="tbc" x="754" y="364">ip / result</text>
+        <text class="tbc" x="754" y="382">duration_ms</text>
+
+        <!-- relations -->
+        <path class="rel" d="M240 99 L400 185"/>
+        <text class="rl" x="278" y="130">1:N</text>
+        <path class="rel" d="M740 84 L620 185"/>
+        <text class="rl" x="672" y="126">1:N</text>
+        <path class="rel" d="M130 174 L130 300"/>
+        <text class="rl" x="140" y="240">创建 / 指派</text>
+        <path class="rel" d="M240 300 C 300 300, 330 390, 400 400"/>
+        <text class="rl" x="268" y="352">1:N 评论</text>
+        <path class="rel" d="M180 174 L180 230 L740 230 L740 250"/>
+        <text class="rl" x="600" y="222">操作日志</text>
+        <path class="rel" d="M410 380 L400 390"/>
+      </svg>
+      <p class="er-note">所有主表继承 BaseEntity：<span class="mono">id / created_at / updated_at / version（乐观锁）/ deleted（逻辑删除）</span>；索引：<span class="mono">biz_task(assignee_id, status)</span>、<span class="mono">sys_user_role(user_id, role_id)</span> 唯一联合。</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
+      <h2>四、接口一览</h2>
+    </div>
+    <p class="sub">统一前缀 <span class="mono">/api</span>，统一响应体 <span class="mono">Result&lt;T&gt;</span>，分页参数 <span class="mono">page</span>（从 1 起）+ <span class="mono">size</span>。</p>
+    <div class="grid g2">
+      <div class="card" style="padding:0; overflow:hidden">
+        <table>
+          <thead><tr><th>方法</th><th>路径</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">POST</td><td class="mono">/auth/login</td><td>登录，返回 JWT</td></tr>
+            <tr><td class="mono">POST</td><td class="mono">/auth/logout</td><td>登出</td></tr>
+            <tr><td class="mono">GET</td><td class="mono">/auth/me</td><td>当前登录用户</td></tr>
+            <tr><td class="mono">POST</td><td class="mono">/users</td><td>创建用户</td></tr>
+            <tr><td class="mono">GET</td><td class="mono">/users</td><td>分页 + keyword/status 过滤</td></tr>
+            <tr><td class="mono">GET</td><td class="mono">/users/{id}</td><td>用户详情</td></tr>
+            <tr><td class="mono">PUT</td><td class="mono">/users/{id}</td><td>更新资料</td></tr>
+            <tr><td class="mono">PUT</td><td class="mono">/users/{id}/roles</td><td>分配角色</td></tr>
+            <tr><td class="mono">DELETE</td><td class="mono">/users/{id}</td><td>逻辑删除</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card" style="padding:0; overflow:hidden">
+        <table>
+          <thead><tr><th>方法</th><th>路径</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">GET</td><td class="mono">/roles</td><td>角色列表</td></tr>
+            <tr><td class="mono">POST</td><td class="mono">/roles</td><td>新增角色</td></tr>
+            <tr><td class="mono">DELETE</td><td class="mono">/roles/{id}</td><td>删除角色（有占用则拒绝）</td></tr>
+            <tr><td class="mono">POST</td><td class="mono">/tasks</td><td>创建任务</td></tr>
+            <tr><td class="mono">GET</td><td class="mono">/tasks</td><td>分页 + 状态/优先级/指派人过滤</td></tr>
+            <tr><td class="mono">GET</td><td class="mono">/tasks/{id}</td><td>任务详情</td></tr>
+            <tr><td class="mono">PATCH</td><td class="mono">/tasks/{id}/status</td><td>状态流转（带状态机校验）</td></tr>
+            <tr><td class="mono">PUT</td><td class="mono">/tasks/{id}/assignee</td><td>指派 / 转派</td></tr>
+            <tr><td class="mono">GET</td><td class="mono">/audit-logs</td><td>操作日志查询（仅管理员）</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+      <h2>五、统一响应与错误码</h2>
+    </div>
+    <p class="sub">所有接口返回同一种信封，前端只要写一套解析逻辑。</p>
+    <div class="grid g2">
+      <pre><span class="c">// 成功</span>
+{
+  <span class="k">"code"</span>: <span class="n">0</span>,
+  <span class="k">"message"</span>: <span class="s">"ok"</span>,
+  <span class="k">"data"</span>: { <span class="k">"id"</span>: <span class="n">1</span>, <span class="k">"title"</span>: <span class="s">"写文档"</span> },
+  <span class="k">"timestamp"</span>: <span class="s">"2026-12-03T22:50:00"</span>,
+  <span class="k">"traceId"</span>: <span class="s">"3f2a9c1b"</span>
+}
+
+<span class="c">// 失败</span>
+{
+  <span class="k">"code"</span>: <span class="n">40901</span>,
+  <span class="k">"message"</span>: <span class="s">"用户名已存在"</span>,
+  <span class="k">"data"</span>: <span class="n">null</span>,
+  <span class="k">"traceId"</span>: <span class="s">"3f2a9c1b"</span>
+}</pre>
+      <div class="card">
+        <h3 style="margin-bottom:10px">错误码分段</h3>
+        <table>
+          <thead><tr><th>段位</th><th>含义</th><th>示例</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">0</td><td>成功</td><td class="mono">—</td></tr>
+            <tr><td class="mono">400xx</td><td>参数校验失败</td><td class="mono">40001 参数不合法</td></tr>
+            <tr><td class="mono">401xx</td><td>未认证 / 登录失败</td><td class="mono">40101 用户名或密码错误</td></tr>
+            <tr><td class="mono">403xx</td><td>无权限</td><td class="mono">40301 无权访问该资源</td></tr>
+            <tr><td class="mono">404xx</td><td>资源不存在</td><td class="mono">40401 用户不存在</td></tr>
+            <tr><td class="mono">409xx</td><td>状态冲突</td><td class="mono">40901 用户名已存在</td></tr>
+            <tr><td class="mono">500xx</td><td>服务端异常</td><td class="mono">50000 系统内部错误</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M9 4v16"/><path d="M9 9h11"/></svg>
+      <h2>六、实施路线</h2>
+    </div>
+    <p class="sub">八个步骤，每一步结束时代码都能跑起来、都能验证，不做最后一次性补齐。</p>
+    <div class="grid g2">
+      <ol class="timeline">
+        <li><div class="st">Step 0 · 跑起来</div><div class="sd">pom.xml、启动类、application.yml</div><div class="sm">验证：访问 /api/ping 返回 ok</div></li>
+        <li><div class="st">Step 1 · 规范层</div><div class="sd">Result / PageResult / ErrorCode / 全局异常处理</div><div class="sm">验证：故意传错参数看统一错误结构</div></li>
+        <li><div class="st">Step 2 · 数据层</div><div class="sd">BaseEntity、Flyway 脚本、H2 建表</div><div class="sm">验证：H2 控制台查表结构</div></li>
+        <li><div class="st">Step 3 · 用户模块</div><div class="sd">实体 / Repository / Service / Controller / DTO</div><div class="sm">验证：curl 注册 + 分页查询</div></li>
+      </ol>
+      <ol class="timeline">
+        <li><div class="st">Step 4 · 登录鉴权</div><div class="sd">SecurityConfig、JWT 工具、过滤器链</div><div class="sm">验证：拿 Token 访问受保护接口</div></li>
+        <li><div class="st">Step 5 · 任务模块</div><div class="sd">状态机、乐观锁、指派、评论、事务</div><div class="sm">验证：非法流转返回 409</div></li>
+        <li><div class="st">Step 6 · 审计日志</div><div class="sd">AOP 切面 + 日志表 + 查询接口</div><div class="sm">验证：写操作后查得到日志</div></li>
+        <li><div class="st">Step 7 · 工程化</div><div class="sd">测试、OpenAPI、Actuator、README、Beginner 指南</div><div class="sm">验证：mvn clean test 全绿</div></li>
+      </ol>
+    </div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+      <h2>七、Spring Boot 4 避坑清单</h2>
+    </div>
+    <p class="sub">网上 90% 的 Spring 教程停在 3.x，直接照抄会编译失败——这是本设计里最该先看的一节。</p>
+    <div class="warnbox">
+      <h3>
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+        Boot 3 → Boot 4 的 8 个必改点
+      </h3>
+      <ol>
+        <li><b>Jackson 3 包名变了</b>：<span class="mono">com.fasterxml.jackson.databind</span> → <span class="mono">tools.jackson.databind</span>（注解包名 <span class="mono">com.fasterxml.jackson.annotation.*</span> 不变）</li>
+        <li><b>Web starter 改名</b>：<span class="mono">spring-boot-starter-web</span> → <span class="mono">spring-boot-starter-webmvc</span></li>
+        <li><b>@MockBean 被移除</b>：改用 <span class="mono">@MockitoBean</span> / <span class="mono">@MockitoSpyBean</span></li>
+        <li><b>MockMvc 不再自动装配</b>：<span class="mono">@SpringBootTest</span> 需补 <span class="mono">@AutoConfigureMockMvc</span></li>
+        <li><b>Undertow 被移除</b>：只剩 Tomcat 11 / Jetty 12.1</li>
+        <li><b>AOP starter 改名</b>：<span class="mono">spring-boot-starter-aop</span> → <span class="mono">spring-boot-starter-aspectj</span></li>
+        <li><b>Gradle 要求提高</b>：需 8.14+ 或 9.x（本机 8.13 不达标，故用 Maven）</li>
+        <li><b>健康探针默认开启</b>：<span class="mono">/actuator/health/liveness</span>、<span class="mono">/readiness</span> 不再需要手动开</li>
+      </ol>
+    </div>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/><path d="M8 3v18"/></svg>
+      <h2>八、待确认的选型分支</h2>
+    </div>
+    <p class="sub">这三项会实质改变代码写法，确认后再动手实现。</p>
+    <div class="grid g2">
+      <div class="card">
+        <h3 style="margin-bottom:8px">业务主题</h3>
+        <p style="font-size:13.5px; color:var(--ink-2)">
+          <b style="color:var(--primary)">TaskHub 任务工单（推荐）</b> —— 状态机 + 指派 + 评论 + 评论权限，
+          业务复杂度刚好覆盖后台通用能力；备选：订单商城后台 / 图书管理 / 学生成绩。
+        </p>
+      </div>
+      <div class="card">
+        <h3 style="margin-bottom:8px">持久层</h3>
+        <p style="font-size:13.5px; color:var(--ink-2)">
+          <b style="color:var(--primary)">Spring Data JPA（推荐）</b> —— 少写 SQL、能看清领域模型，
+          适合学分层；备选：MyBatis-Plus（国内企业主流，SQL 更可控）/ Spring JDBC 模板（最原始）。
+        </p>
+      </div>
+      <div class="card">
+        <h3 style="margin-bottom:8px">版本线</h3>
+        <p style="font-size:13.5px; color:var(--ink-2)">
+          <b style="color:var(--primary)">4.2.0（推荐）</b> —— 当前最新 GA，对口企业现状；
+          备选 3.5.16 —— 教程最多，但已过开源支持期。
+        </p>
+      </div>
+      <div class="card">
+        <h3 style="margin-bottom:8px">已由我默认决定</h3>
+        <p style="font-size:13.5px; color:var(--ink-2)">
+          构建用 Maven（Gradle 版本不达标）、开发库用 H2（附 MySQL profile）、
+          鉴权用 JWT、转换层手写不引 MapStruct、不用 Lombok（依赖显式可见）。
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>TaskHub 设计稿 v1.0 · 2026-12-03 · 依据 Spring Boot 4.2.0 官方系统要求核对</span>
+    <span class="mono">docs/DESIGN.md · docs/design.html</span>
+  </footer>
+</div>
+</body>
+</html>

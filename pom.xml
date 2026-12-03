@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ============================================================================
+  TaskHub 示例工程 · Maven 构建文件
+  ============================================================================
+  在架构中的位置：整个工程的「依赖 + 构建」入口。所有 Java 代码都要经过这里编译打包。
+
+  初学者先看这里（三件事）：
+  1) <parent> 写的是 spring-boot-starter-parent —— 它是一份「依赖版本清单(BOM)」，
+     帮我们把 Spring Boot、Jackson、Hibernate、Tomcat 等几百个第三方库的版本
+     全部对齐到互相兼容的组合。所以下面的 <dependency> 都不用写 <version>。
+  2) <properties> 里的 java.version 决定「编译和运行用哪个 JDK」。
+  3) <dependencies> 里每一个 starter 就是一个「能力包」，加进来这个工程就多一项能力。
+     Spring Boot 4 对 starter 做了拆分和改名（见依赖注释）。
+  ============================================================================
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Spring Boot 父 POM：负责版本管理 + 插件默认配置 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/> <!-- 从中央仓库找父 POM，不从本地磁盘找 -->
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>taskhub</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <name>taskhub</name>
+    <description>TaskHub 任务工单管理后台 —— Spring Boot 4 学习示例工程</description>
+
+    <properties>
+        <!-- 编译与运行使用的 JDK 版本。本机 Maven 跑在 JDK 21 上 -->
+        <java.version>21</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- JJWT：用于签发与解析 JWT 的轻量库 -->
+        <jjwt.version>0.12.6</jjwt.version>
+    </properties>
+
+    <dependencies>
+        <!--
+          Web 层：Spring MVC + 内嵌 Tomcat 11 + JSON 序列化
+          注意：Spring Boot 4 把旧的 spring-boot-starter-web 拆成了按技术划分的 starter，
+          MVC 场景请使用 spring-boot-starter-webmvc。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- 数据层：Spring Data JPA + Hibernate 6（负责把 Java 对象映射成 SQL） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- 安全框架：认证（你是谁）+ 授权（你能干什么），本工程用它做 JWT 登录 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+
+        <!-- 参数校验：让 DTO 上能写 @NotBlank / @Size，非法入参直接返回 400 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- 切面 AOP：用于「操作日志」这类横切功能 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aspectj</artifactId>
+        </dependency>
+
+        <!-- 数据库迁移：把建表 SQL 变成有版本号的脚本，改表时不用手工重建库 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
+
+        <!-- 监控端点：/actuator/health 等 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- 开发用内存数据库 H2：免装 MySQL，mvn spring-boot:run 立刻能跑 -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- 生产用 MySQL 驱动：只有 prod profile 才会用到 -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- JWT 三个件：api 只含接口、impl 是实现、jackson 负责 JSON 读写（必须一起加） -->
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+            <version>${jjwt.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- 测试：JUnit 5 + Mockito + AssertJ + Spring Test -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Spring Boot 4 新增：Web 层测试切片（@WebMvcTest / MockMvc）专用 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- 把工程打成「可直接 java -jar 运行」的胖 jar -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
