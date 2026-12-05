@@ -94,6 +94,25 @@
             <artifactId>spring-boot-starter-flyway</artifactId>
         </dependency>
 
+        <!--
+          【真实部署踩坑 · 必读】Flyway 10 起把「各数据库的支持」拆成了独立模块：
+          flyway-core 里只剩通用逻辑，MySQL 的实现搬到了 flyway-mysql。
+          少了这个依赖，H2 开发时一切正常，一旦切到真 MySQL，启动就直接失败：
+
+            org.flywaydb.core.api.FlywayException: Unsupported Database: MySQL 8.4
+
+          原因：flyway-core 里找不到 MySQL 的 DatabaseType 实现，注册表匹配失败。
+          （H2 / HSQLDB / Derby 仍内置在 flyway-core，所以只跑 dev 根本发现不了这个问题，
+            这正是「本地全绿、连上真库炸锅」的典型案例。）
+
+          版本不用写：Spring Boot 的父 POM 通过 flyway-bom 统一管理，
+          保证 flyway-mysql 与 flyway-core 版本严格一致（升级 Boot 时自动同步）。
+        -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-mysql</artifactId>
+        </dependency>
+
         <!-- 监控端点：/actuator/health 等 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

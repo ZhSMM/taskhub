@@ -1,6 +1,6 @@
 # TaskHub —— Spring Boot 4 后台示例系统 · 设计文档
 
-> 文档版本：v1.2 ｜ 编写日期：2026-12-05 ｜ 状态：**设计已落地，代码可运行并已推送 GitHub**
+> 文档版本：v1.3 ｜ 编写日期：2026-12-05 ｜ 状态：**设计已落地，代码可运行并已推送 GitHub，已在 MySQL 8.4.9 上实测通过**
 > 目标读者：想系统学一遍 Java 后端的企业后台示例工程
 > 仓库地址：https://github.com/ZhSMM/taskhub
 
@@ -9,7 +9,7 @@
 ## 0.1 实现落地记录（设计与代码的差异说明）
 
 工程已按本文档实现并验证通过（**78 个主源文件 + 4 个测试类，20 项测试全绿，38 项接口冒烟测试全过**，
-GitHub Actions CI 已通过）。实现过程中有 8 处与初稿不同，记录在此，避免「文档说一套、代码做一套」：
+GitHub Actions CI 已通过，**并已在真实 MySQL 8.4.9 上完成部署验证**）。实现过程中有 9 处与初稿不同，记录在此，避免「文档说一套、代码做一套」：
 
 | 项 | 初稿设计 | 实际实现 | 原因 |
 |---|---|---|---|
@@ -21,6 +21,7 @@ GitHub Actions CI 已通过）。实现过程中有 8 处与初稿不同，记�
 | 常用框架 | 未纳入设计范围 | **新增 `modules/toolkit` 模块**，演示 7 个主流框架 | 见下方第 12 节 |
 | CI 工具链 | 计划在 CI 里跑 `./mvnw` | 改用 runner 预装的 `mvn` | runner 镜像上的 `wget` 下载 Maven 发行版会静默失败；本地仍用 `./mvnw` |
 | Lombok | 未提及 | **仍然不引入**，只在文档里讲清用法与取舍 | Lombok 靠注解处理器改写字节码，代码在 IDE 里「看不见」，对入门不友好 |
+| **Flyway 依赖** | 以为 `spring-boot-starter-flyway` 就够 | **补加 `org.flywaydb:flyway-mysql`** | Flyway 10+ 把各数据库支持拆成独立模块；缺它连 MySQL 启动直接报 `Unsupported Database: MySQL 8.4`。**H2 跑不出来，只有真连 MySQL 才暴露**——见下方第 17 节 |
 
 此外新增了初稿没有的两项能力：**统一 traceId**（`common/web/TraceIdFilter.java` + MDC）
 和**乐观锁冲突的 409 映射**（`GlobalExceptionHandler`）。
@@ -524,3 +525,79 @@ biz_task ──< biz_task_comment
 | 新增一个业务模块 | 照 `modules/task/` 复制一套 controller/service/repository/dto |
 | 接口路径 | 各 Controller 的 `@RequestMapping` / `@GetMapping` |
 | 分页大小上限 | `common/api/PageResult.java` 或 `WebMvcConfig` 的 `Pageable` 解析 |
+| 依赖版本 | `pom.xml`（版本统一交给 Spring Boot 父 POM 的 BOM 管理） |
+
+---
+
+## 17. MySQL 8 真实部署验证（新增章节）
+
+设计文档里写过「生产用 MySQL 8」，但**光写不算数**。本节记录一次真实的部署验证：
+本机装 MySQL Community Server **8.4.9**（8.4 是当前 LTS 分支），
+把工程连上去跑完整套验证。
+
+### 17.1 验证环境
+
+| 项 | 值 |
+|---|---|
+| 数据库 | MySQL Community Server 8.4.9，端口 3307 |
+| 字符集 / 排序规则 | `utf8mb4` / `utf8mb4_0900_ai_ci` |
+| 存储引擎 | InnoDB |
+| 部署方式 | 官方 MSI「管理安装」（`msiexec /a`）解压成绿色版，**不注册 Windows 服务** |
+| 应用 | `java -jar`，`SPRING_PROFILES_ACTIVE=prod` |
+
+### 17.2 验证结果
+
+| 验证项 | 结果 |
+|---|---|
+| Flyway 从零建表 | V1、V2 迁移成功，`flyway_schema_history` 记录完整 |
+| 迁移幂等性 | 二次启动输出 `Schema 'taskhub' is up to date. No migration necessary.` |
+| `prod` 冷启动 | 成功（9.3 秒） |
+| `prod` 缺 `JWT_SECRET` | 按设计拒绝启动（`Could not resolve placeholder 'JWT_SECRET'`） |
+| `prod` 不建演示账号 | 确认（`DataSeeder` 带 `@Profile("dev")`） |
+| 38 项 HTTP 冒烟测试 | **38 通过 / 0 失败** |
+| 20 项测试 | 全绿（不受数据库影响） |
+| Actuator | `"db": {"details": {"database": "MySQL"}, "status": "UP"}` |
+| 逻辑删除 | `deleted=1` 落库，接口查询 404 |
+| 乐观锁 | `version` 0 → 5 |
+| 中文存储 | `张三` = 2 字符 / 6 字节，utf8mb4 无乱码 |
+
+### 17.3 暴露出的设计缺陷：Flyway 缺 `flyway-mysql`
+
+**这是本次验证唯一的真实缺陷，也是「本地全绿、上线炸锅」的教科书案例。**
+
+现象：连真 MySQL 启动直接失败。
+
+```
+org.flywaydb.core.api.FlywayException: Unsupported Database: MySQL 8.4
+```
+
+根因：Flyway 10 起把「各数据库的支持」拆成了独立模块。
+`spring-boot-starter-flyway` 只传递 `flyway-core`（通用逻辑），
+**MySQL 的 `DatabaseType` 实现住在 `flyway-mysql` 里**。
+H2 / HSQLDB / Derby 仍内置于 `flyway-core`，所以本地开发与 20 项测试完全测不出来。
+
+修复（`pom.xml`）：
+
+```xml
+<dependency>
+    <groupId>org.flywaydb</groupId>
+    <artifactId>flyway-mysql</artifactId>
+</dependency>
+```
+
+版本由 Spring Boot 父 POM 的 `flyway-bom` 统一管理（与 `flyway-core` 严格同版本 12.11.0），
+**不要手写版本号**，否则将来升级 Boot 会漏掉同步。
+
+### 17.4 由此得到的设计约束
+
+> **凡是「按数据库类型分支」的第三方能力，都必须在真实目标数据库上验证一次。**
+
+H2 能跑通 ≠ MySQL 能跑通。本工程里同类风险点还有：
+`spring.jpa.database-platform`（Hibernate 方言）、逻辑删除的方言差异、
+分页插件的 SQL 方言、MySQL 的 `utf8mb4` 与时间精度。这些都已在本章的实测中覆盖。
+
+### 17.5 配套文档
+
+完整的可复制粘贴步骤见 [`README.md` 第十章](../README.md#十mysql-8-真实部署验证实测)：
+含绿色版 MySQL 的下载 / 校验 / 解压 / 初始化 / 启动命令、`my.ini` 模板、
+建库建号 SQL、prod 环境变量清单、生产环境手工建管理员的 SQL、部署检查清单。

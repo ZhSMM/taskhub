@@ -371,6 +371,9 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/toolkit/index
 | `cannot find symbol: class DigestUtil` | Hutool 的加密工具在 crypto 包下 | 改成 `cn.hutool.crypto.digest.DigestUtil` |
 | `RedisConnectionFailureException` | 本地没装 Redis | 属正常现象（demo 会返回友好提示）；要真用就装 Redis |
 | `wget: Failed to fetch ...apache-maven-...-bin.zip` | CI 机器上 wrapper 下载 Maven 失败 | CI 改用预装的 `mvn`，本地仍用 `./mvnw` |
+| `Unsupported Database: MySQL 8.4` | Flyway 10+ 把 MySQL 支持拆到了独立模块，`flyway-core` 里没有 | 加依赖 `org.flywaydb:flyway-mysql`（**H2 跑不出来，只有连真 MySQL 才暴露**） |
+| `Host '127.0.0.1' is not allowed to connect` | MySQL 只建了 `root@localhost`，而客户端开了 `skip-name-resolve` | 关掉 `skip-name-resolve`，或给 `127.0.0.1` 单独建账号 |
+| `Could not resolve placeholder 'JWT_SECRET'` | `prod` profile 故意不给默认值 | 用环境变量注入 `JWT_SECRET`（这是设计，不是 bug） |
 
 ---
 

@@ -17,7 +17,7 @@
 | 语言 | Java 21 (LTS) |
 | 构建 | Maven 3.9+ |
 | 数据层 | Spring Data JPA + Hibernate + Flyway |
-| 数据库 | 开发：H2 内存库 ｜ 生产：MySQL 8 |
+| 数据库 | 开发：H2 内存库 ｜ 生产：MySQL 8（已实测 8.4.9 LTS） |
 | 安全 | Spring Security 7 + JWT |
 | 其它 | Bean Validation · AOP 审计日志 · Actuator · JUnit 5 + Mockito + MockMvc |
 
@@ -29,9 +29,13 @@
 |---|---|---|
 | JDK | 17 以上（推荐 **21**） | `java -version` |
 | Maven | 3.6.3 以上（推荐 3.9+） | `mvn -v` |
+| MySQL（可选） | 8.0 以上（实测 **8.4.9 LTS**） | `mysql --version` |
 
 > 本机情况：Maven 3.9.16 运行在 JDK 21 上，可直接使用。
 > 注意本机 Gradle 是 8.13，**低于 Spring Boot 4 要求的 8.14**，所以本工程用 Maven。
+
+> 日常学习用 H2 内存库就够了，**MySQL 只有在按[第十章](#十mysql-8-真实部署验证实测)做真实部署验证时才需要**。
+> 第十章里那份「绿色版 MySQL」不装系统服务、不写注册表，随时可以整个删掉。
 
 > ⚠️ **本机的一个坑**：PATH 上的 `java` 是 **17.0.13**，而本工程按 **Java 21** 编译。
 > 所以 `mvn spring-boot:run` 没问题（Maven 自己跑在 JDK 21 上），
@@ -247,6 +251,9 @@ JDBC URL 填 `jdbc:h2:mem:taskhub`，用户名 `sa`，密码留空。
 3. 启动加 `--spring.profiles.active=prod`
 4. Flyway 会自动在 MySQL 上建表（V1 脚本同时兼容 H2 和 MySQL）
 
+完整的、可复制粘贴的步骤见[第十章](#十mysql-8-真实部署验证实测)。
+⚠️ 里面还记了一个**只连真 MySQL 才会暴露**的坑：Flyway 少了 `flyway-mysql` 依赖会直接启动失败。
+
 **Q：改了实体但数据库结构没变**
 表结构由 Flyway 管，Hibernate 不许自己改表。请新增一个迁移脚本：
 `src/main/resources/db/migration/V2__xxx.sql`，**永远不要修改已发布的 V1**。
@@ -296,6 +303,242 @@ DELETE FROM biz_task; DELETE FROM biz_task_comment; DELETE FROM sys_audit_log;
 8. `src/test/` → 搞懂三层测试各自的边界
 
 每一层要回答的问题见 [`docs/BEGINNER.md`](docs/BEGINNER.md) 末尾的「自测题」。
+
+---
+
+## 十、MySQL 8 真实部署验证（实测）
+
+这一章记录的是**真的把应用连到 MySQL 8.4.9 上跑一遍**的结果，
+不是「理论上应该可以」。下面每一条都是本机实测输出。
+
+### 10.1 验证结论
+
+| 验证项 | 实测结果 |
+|---|---|
+| 数据库版本 | MySQL Community Server **8.4.9**（8.4 是当前 LTS 分支） |
+| 字符集 / 排序规则 | `utf8mb4` / `utf8mb4_0900_ai_ci`（能存 emoji） |
+| Flyway 迁移 | V1、V2 两个脚本**从零建表成功**，`flyway_schema_history` 记录完整 |
+| 迁移幂等性 | 第二次启动输出 `Schema 'taskhub' is up to date. No migration necessary.` |
+| `prod` profile 冷启动 | 成功（9.3 秒） |
+| `prod` profile 缺 `JWT_SECRET` | **按设计拒绝启动**：`Could not resolve placeholder 'JWT_SECRET'` |
+| `prod` profile 不自动建演示账号 | 确认（`DataSeeder` 带 `@Profile("dev")`） |
+| **38 项 HTTP 冒烟测试** | **38 通过 / 0 失败**（含 401 / 403 / 409 / 400 分支） |
+| 20 项单元 / 切片 / 集成测试 | 全绿（加不加 MySQL 都不影响） |
+| Actuator 健康检查 | `"db": {"details": {"database": "MySQL"}, "status": "UP"}` |
+| 逻辑删除 | 库里 `deleted=1`，接口再查返回 404 |
+| 乐观锁 | `version` 从 0 自增到 5（每次状态流转 +1） |
+| 中文存储 | `张三` = 2 字符 / 6 字节（utf8mb4 正确，没有乱码） |
+| 审计日志 | AOP 切面真实写入 `sys_audit_log`（含 username / uri / result / duration_ms） |
+
+### 10.2 先准备一个 MySQL 8
+
+生产环境用 MySQL 8 是标配。本机没装的话，有两种走法。
+
+**走法 A：官方安装包（要长期用就选这个）**
+
+从 <https://dev.mysql.com/downloads/mysql/> 下 **MySQL Installer for Windows**，
+或直接下 MSI：<https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.9-winx64.msi>
+
+```powershell
+# 静默安装（需要管理员权限）
+winget install --id Oracle.MySQL --source winget --version 8.4.9
+```
+
+装完会让你设 root 密码，**记牢它**。
+
+**走法 B：绿色版（不装系统服务，随时能整个删掉）**
+
+不想往系统里装东西，可以用 Windows 的「管理安装」把 MSI 解压出来自己跑：
+
+```powershell
+# 1) 下载（129.8 MB）
+$ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/137.0.0.0'
+Invoke-WebRequest 'https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.9-winx64.msi' `
+  -OutFile "$env:TEMP\mysql-8.4.9-winx64.msi" -Headers @{ 'User-Agent' = $ua }
+
+# 2) 校验 SHA256（和 winget 官方清单里的值一致才继续往下走）
+(Get-FileHash "$env:TEMP\mysql-8.4.9-winx64.msi" -Algorithm SHA256).Hash.ToLower()
+# 期望：7c3caede97bb4af923505a92e0b9c9fab1e5074a841b632387af7fb059afbd1e
+
+# 3) 「管理安装」= 只解压文件，不注册 Windows 服务、不写注册表
+msiexec /a "$env:TEMP\mysql-8.4.9-winx64.msi" /qn TARGETDIR="C:\Users\19114\DevTools\mysql-8.4.9"
+
+# 4) 挪到没有空格的路径（MySQL 对路径里的空格比较敏感）
+Move-Item "C:\Users\19114\DevTools\mysql-8.4.9\PFiles64\MySQL\MySQL Server 8.4" `
+          "C:\Users\19114\DevTools\mysql-8.4.9\server"
+```
+
+然后写一份 `my.ini`（**路径一律用正斜杠**，反斜杠在 ini 里是转义符）：
+
+```ini
+[mysqld]
+basedir=C:/Users/19114/DevTools/mysql-8.4.9/server
+datadir=C:/Users/19114/DevTools/mysql-8.4.9/data
+port=3307
+mysqlx=0
+character-set-server=utf8mb4
+collation-server=utf8mb4_0900_ai_ci
+default-time-zone=+08:00
+log-error=C:/Users/19114/DevTools/mysql-8.4.9/mysql-error.log
+pid-file=C:/Users/19114/DevTools/mysql-8.4.9/mysql.pid
+
+[client]
+port=3307
+default-character-set=utf8mb4
+```
+
+初始化、启动、停机：
+
+```powershell
+$root = 'C:\Users\19114\DevTools\mysql-8.4.9'
+$bin  = "$root\server\bin"
+
+# 初始化数据目录（--initialize-insecure：root 空密码，只适合本地）
+& "$bin\mysqld.exe" "--defaults-file=$root\my.ini" --initialize-insecure --console
+
+# 启动（前台跑，Ctrl+C 停）
+& "$bin\mysqld.exe" "--defaults-file=$root\my.ini" --console
+
+# 停机（比 Ctrl+C 优雅，会做一次干净的 checkpoint）
+& "$bin\mysqladmin.exe" "--defaults-file=$root\my.ini" -uroot shutdown
+```
+
+> ⚠️ **两个实测踩到的坑**
+> 1. **端口用 3307**：默认 3306 容易和机器上已有的 MySQL 撞车。
+> 2. **别开 `skip-name-resolve`**：`--initialize-insecure` 只创建了 `root@localhost`。
+>    开了这个选项，TCP 连 127.0.0.1 会被当成 `127.0.0.1` 而不是 `localhost`，
+>    直接报 `Host '127.0.0.1' is not allowed to connect to this MySQL server`。
+
+### 10.3 建库建号
+
+```powershell
+$mysql = 'C:\Users\19114\DevTools\mysql-8.4.9\server\bin\mysql.exe'
+& $mysql -uroot -h 127.0.0.1 -P 3307 -e @"
+CREATE DATABASE taskhub DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE USER 'taskhub'@'%' IDENTIFIED BY '你的强密码';
+GRANT ALL PRIVILEGES ON taskhub.* TO 'taskhub'@'%';
+FLUSH PRIVILEGES;
+"@
+```
+
+> 密码别写进仓库。生产环境用 `MYSQL_PASSWORD` 环境变量注入。
+> 应用账号只授权 `taskhub.*`，**不要直接用 root 连业务库**。
+
+### 10.4 启动（prod profile）
+
+```powershell
+# 生产配置全在 application-prod.yml 里，敏感信息一律走环境变量
+$env:SPRING_PROFILES_ACTIVE = 'prod'
+$env:MYSQL_HOST      = '127.0.0.1'
+$env:MYSQL_PORT      = '3307'
+$env:MYSQL_DB        = 'taskhub'
+$env:MYSQL_USER      = 'taskhub'
+$env:MYSQL_PASSWORD  = '你的强密码'
+$env:JWT_SECRET      = '至少 32 字节的随机串'   # 不给就启动失败，这是故意的
+
+& 'C:\Users\19114\DevTools\jdk-21\bin\java.exe' -jar target\taskhub-0.0.1-SNAPSHOT.jar
+```
+
+启动成功的日志长这样：
+
+```
+The following 1 profile is active: "prod"
+Database: jdbc:mysql://127.0.0.1:3307/taskhub?... (MySQL 8.4)
+Migrating schema `taskhub` to version "1 - init"
+Migrating schema `taskhub` to version "2 - demo product"
+Successfully applied 2 migrations to schema `taskhub`, now at version v2
+Started TaskHubApplication in 9.273 seconds
+```
+
+### 10.5 生产环境怎么建第一个管理员
+
+`prod` profile **不会**自动创建 `admin / 123456` 这种默认账号
+（`DataSeeder` 上有 `@Profile("dev")`），这是刻意的安全设计：默认密码进生产库就是事故。
+所以第一次部署要手工建管理员：
+
+```sql
+-- 1) 建角色
+INSERT INTO sys_role (code, name, description, created_at, updated_at, version, deleted)
+VALUES ('ADMIN', '管理员', '拥有全部后台权限', NOW(), NOW(), 0, FALSE),
+       ('USER',  '普通用户', '只能操作自己的任务', NOW(), NOW(), 0, FALSE);
+
+-- 2) 建管理员（password_hash 填 BCrypt 密文，不是明文）
+INSERT INTO sys_user (username, password_hash, nickname, email, status, created_at, updated_at, version, deleted)
+VALUES ('admin', '<BCrypt 密文>', '超级管理员', 'admin@taskhub.dev', 1, NOW(), NOW(), 0, FALSE);
+
+-- 3) 绑定角色
+INSERT INTO sys_user_role (user_id, role_id)
+SELECT u.id, r.id FROM sys_user u, sys_role r
+WHERE u.username = 'admin' AND r.code = 'ADMIN';
+```
+
+BCrypt 密文怎么来？用 Spring Security 的 `BCryptPasswordEncoder` 算一下即可
+（形如 `$2a$10$...`，末尾自带随机盐，**每次算出来都不一样，所以不能写死在 SQL 里**）。
+如果只是本地验证，也可以先用 `dev` profile 启动一次，让 `DataSeeder` 帮你把数据建好，
+再切回 `prod` —— 本次验证就是这么做的。
+
+### 10.6 跑验证
+
+```powershell
+# 冒烟测试（38 项，会发真实 HTTP 请求打接口）
+pwsh -NoProfile -File .\scripts\smoke-test.ps1 http://localhost:8080
+```
+
+实测输出：
+
+```
+通过 38 项，失败 0 项
+```
+
+### 10.7 这一章最大的收获：Flyway 少一个依赖
+
+**这是本次真实部署抓出来的第一个 bug，也是「本地全绿、上线炸锅」的教科书案例。**
+
+第一次连真 MySQL 启动，直接失败：
+
+```
+org.flywaydb.core.api.FlywayException: Unsupported Database: MySQL 8.4
+  at org.flywaydb.core.internal.database.DatabaseTypeRegister.getDatabaseTypeForConnection(...)
+```
+
+**原因**：Flyway 10 开始把各数据库的支持拆成了独立模块，
+`flyway-core` 里只剩通用逻辑，**MySQL 的实现搬到了 `flyway-mysql`**。
+而 `spring-boot-starter-flyway` 只带 `flyway-core`，**不带** `flyway-mysql`。
+
+**为什么本地跑 H2 时完全发现不了**：
+H2 / HSQLDB / Derby 的实现仍然内置在 `flyway-core` 里，
+所以 `mvn test` 20 项全绿、`mvn spring-boot:run` 一切正常——
+只有真正连上 MySQL 才会炸。
+
+**修法**（`pom.xml`，版本由 Spring Boot 的 flyway-bom 统一管理，别手写版本号）：
+
+```xml
+<dependency>
+    <groupId>org.flywaydb</groupId>
+    <artifactId>flyway-mysql</artifactId>
+</dependency>
+```
+
+> 顺带说清楚一个容易混淆的点：`mysql-connector-j`（MySQL 驱动）**本来就在**依赖里。
+> 所以「连不上库」和「连上了但 Flyway 报错」是两类完全不同的故障——
+> 前者看 JDBC 连接，后者看 Flyway 的 DatabaseType 注册表。
+
+### 10.8 部署检查清单
+
+上线前照着这张表过一遍：
+
+- [ ] `JWT_SECRET` 用环境变量注入，且**不是**仓库里的默认值
+- [ ] `MYSQL_PASSWORD` 走环境变量，代码库里搜不到
+- [ ] 数据库账号只授权 `taskhub.*`，不是 root
+- [ ] `spring.jpa.hibernate.ddl-auto: none`（表结构只由 Flyway 管，严禁 `update`）
+- [ ] `spring.flyway.baseline-on-migrate` 用在**空库**上没问题；已有数据的库要格外小心
+      （它会在没有 `flyway_schema_history` 的非空库上打基线，导致 V1 不执行）
+- [ ] `server.error.include-message: never`（生产不往外抛异常细节）
+- [ ] `/actuator/health` 未授权只返回 `{"status":"UP"}`，带 Token 才给明细
+- [ ] `spring.profiles.active=prod`，确认没把 `dev` 带上线（`dev` 会自动建演示账号）
+- [ ] MySQL 端口别对公网开放
+- [ ] 示例里的 JDBC 参数是 `useSSL=false`（本地验证方便），**生产建议改成 `useSSL=true`**
+- [ ] MySQL 账号的密码强度、连接数上限（`max_connections`）按实际流量定
 
 ---
 
@@ -374,7 +617,12 @@ Lombok（`@Data` / `@Slf4j` / `@Builder`）是国内最常见的库之一，但�
 ```
 
 - 用 `actions/setup-java` 的 `cache: maven` 缓存依赖，第二次跑快很多
-- 用工程自带的 `./mvnw`，不依赖 runner 上预装的 Maven 版本
+- 用 runner 上预装的 Maven 执行 `mvn -B verify`（**不是** `./mvnw`）
+
+  > 为什么不用工程自带的 Maven Wrapper？
+  > Wrapper 第一次运行要用 `wget` 去下载 Maven 发行包，而 GitHub 的 runner 上
+  > `wget` 有时会**静默失败**（退出码 0 但文件是空的），导致 CI 莫名挂掉。
+  > runner 本来就预装了 Maven，直接用更稳。本地开发仍然推荐用 `./mvnw`。
 - 测试报告（surefire-reports）以 artifact 形式上传，失败时能在网页上直接看
 
 看运行结果：仓库页面的 **Actions** 标签，或
