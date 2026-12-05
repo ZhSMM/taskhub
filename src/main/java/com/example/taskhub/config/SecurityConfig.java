@@ -83,8 +83,10 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // 登录接口公开
                         .requestMatchers("/api/auth/login", "/api/auth/register").permitAll()
-                        // 健康检查和 H2 控制台公开（生产环境请去掉 H2 控制台）
+                        // 健康检查、H2 控制台公开（生产环境请去掉 H2 控制台）
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/h2-console/**").permitAll()
+                        // 接口文档公开（springdoc-openapi 生成的 Swagger UI）
+                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                         // 浏览器发起的预检请求直接放行
                         .requestMatchers(org.springframework.http.HttpMethod.OPTIONS, "/**").permitAll()
                         // 其余全部需要登录

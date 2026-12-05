@@ -39,6 +39,39 @@ spring:
     locations: classpath:db/migration
     baseline-on-migrate: true
 
+  # ---- 缓存 ----
+  cache:
+    # 关键点：Redis 也在 classpath 上时，Spring Boot 会「优先」用 Redis 做缓存管理器。
+    # 本地没装 Redis，所以这里显式指定用 Caffeine（纯内存，零依赖）。
+    # 生产环境想换 Redis？只要把这一行改成 redis，再配好 spring.data.redis.* 即可，
+    # 业务代码一行都不用动——这正是「缓存抽象」的价值。
+    type: caffeine
+    caffeine:
+      spec: maximumSize=500,expireAfterWrite=10m
+
+  # ---- MyBatis-Plus（toolkit 模块演示用）----
+  # MP 的配置在 MyBatis 之上，所以前缀是 mybatis-plus
+mybatis-plus:
+  configuration:
+    # 开启后，数据库列名 user_name 会自动映射到实体字段 userName
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      # 逻辑删除：删除时执行 update set deleted=1，查询自动带 deleted=0
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+# ---- 接口文档：springdoc-openapi 自动扫描注解生成文档 ----
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: alpha
+
 # 自定义配置：@ConfigurationProperties(prefix = "jwt") 可以直接映射成 Java 对象
 jwt:
   # 生产环境务必用环境变量 JWT_SECRET 覆盖，不要把密钥写进代码仓库
@@ -60,3 +93,8 @@ management:
   endpoint:
     health:
       show-details: when-authorized
+  health:
+    redis:
+      # 本地没装 Redis 时，Redis 健康检查会把整体状态判成 DOWN，
+      # 导致 /actuator/health 返回 503。示例工程默认关掉它。
+      enabled: false

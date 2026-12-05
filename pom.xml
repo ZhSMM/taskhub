@@ -39,6 +39,18 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- JJWT：用于签发与解析 JWT 的轻量库 -->
         <jjwt.version>0.12.6</jjwt.version>
+
+        <!-- ===== 常用框架（toolkit 模块使用） ===== -->
+        <!-- MyBatis-Plus：注意 Boot 4 必须用 spring-boot4-starter 这个坐标 -->
+        <mybatis-plus.version>3.5.19</mybatis-plus.version>
+        <!-- Hutool：国产万能工具库 -->
+        <hutool.version>5.8.48</hutool.version>
+        <!-- MapStruct：编译期生成对象转换代码 -->
+        <mapstruct.version>1.6.3</mapstruct.version>
+        <!-- EasyExcel：阿里开源的 Excel 导入导出（比 POI 好用） -->
+        <easyexcel.version>4.0.3</easyexcel.version>
+        <!-- springdoc-openapi：自动生成 OpenAPI 文档 + Swagger UI -->
+        <springdoc.version>3.2.1</springdoc.version>
     </properties>
 
     <dependencies>
@@ -133,6 +145,84 @@
             <artifactId>spring-boot-starter-webmvc-test</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!--
+          ============================================================================
+          以下是「常用框架实战」模块（modules/toolkit）用到的库
+          ============================================================================
+        -->
+
+        <!--
+          MyBatis-Plus：国内最流行的 ORM 增强框架。
+          重点：Spring Boot 4 必须使用 mybatis-plus-spring-boot4-starter 这个坐标，
+          老的 mybatis-plus-spring-boot3-starter 在 Boot 4 下自动配置不生效。
+          本工程主体用 JPA，这个库用来演示「同样一件事，MyBatis-Plus 怎么写」。
+        -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
+            <version>${mybatis-plus.version}</version>
+        </dependency>
+        <!--
+          MyBatis-Plus 3.5.9 起，把依赖 JSqlParser 的插件（分页）拆到了这个独立模块。
+          少了它，PaginationInnerInterceptor 这个类根本不存在，编译直接报错。
+        -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-jsqlparser</artifactId>
+            <version>${mybatis-plus.version}</version>
+        </dependency>
+
+        <!-- Hutool：国产万能工具库，日期/字符串/加密/Excel 等工具一把梭 -->
+        <dependency>
+            <groupId>cn.hutool</groupId>
+            <artifactId>hutool-all</artifactId>
+            <version>${hutool.version}</version>
+        </dependency>
+
+        <!-- MapStruct：编译期生成 Entity↔DTO 转换代码，替代手写 setter 搬运 -->
+        <dependency>
+            <groupId>org.mapstruct</groupId>
+            <artifactId>mapstruct</artifactId>
+            <version>${mapstruct.version}</version>
+        </dependency>
+        <!-- 注解处理器：编译时扫描 @Mapper 接口并生成实现类（provided 表示只在编译期用） -->
+        <dependency>
+            <groupId>org.mapstruct</groupId>
+            <artifactId>mapstruct-processor</artifactId>
+            <version>${mapstruct.version}</version>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- 缓存抽象（@Cacheable 等注解），实现用 Caffeine -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-cache</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+        </dependency>
+
+        <!-- Redis：缓存/会话/分布式锁的通用中间件（demo 默认不连接真实 Redis） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+
+        <!-- EasyExcel：Excel 导入导出，API 比原生 POI 简洁很多 -->
+        <dependency>
+            <groupId>com.alibaba</groupId>
+            <artifactId>easyexcel</artifactId>
+            <version>${easyexcel.version}</version>
+        </dependency>
+
+        <!-- springdoc-openapi：根据注解自动生成接口文档，并提供 Swagger UI 页面 -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>${springdoc.version}</version>
+        </dependency>
     </dependencies>
 
     <build>
@@ -141,6 +231,24 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+
+            <!--
+              MapStruct 是「注解处理器」，必须放在 annotationProcessorPaths 里才会被编译器加载。
+              （普通 dependency 里的 processor 也能工作，但显式声明更清晰、更可控。）
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.mapstruct</groupId>
+                            <artifactId>mapstruct-processor</artifactId>
+                            <version>${mapstruct.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
             </plugin>
         </plugins>
     </build>

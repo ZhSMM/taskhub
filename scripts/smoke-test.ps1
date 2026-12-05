@@ -189,6 +189,49 @@ $r = Call GET "/api/tasks/$taskId" $null $Token
 Check 'GET /api/tasks/{id}（删除后应为 404）' $r.Code 404 $r.Body
 
 # ---------------------------------------------------------------------------
+Section '11. 常用框架实战（toolkit 模块）'
+$r = Call GET '/api/toolkit/index' $null $Token
+Check 'GET /api/toolkit/index（框架清单）' $r.Code 200 $r.Body
+
+$r = Call GET '/api/toolkit/mybatis-plus/products?page=1&size=5' $null $Token
+Check 'GET MyBatis-Plus 分页查询' $r.Code 200 $r.Body
+
+$r = Call GET '/api/toolkit/mybatis-plus/products?keyword=键盘' $null $Token
+Check 'GET MyBatis-Plus 条件构造器' $r.Code 200 $r.Body
+
+$r = Call POST '/api/toolkit/mybatis-plus/products?name=测试耳机&category=数码&price=99.00&stock=5' $null $Token
+Check 'POST MyBatis-Plus 新增（自动填充时间）' $r.Code 200 $r.Body
+
+$r = Call GET '/api/toolkit/cache/roles/1' $null $Token
+Check 'GET 缓存查询（第一次，走数据库）' $r.Code 200 $r.Body
+
+$r = Call GET '/api/toolkit/cache/roles/1' $null $Token
+Check 'GET 缓存查询（第二次，走 Caffeine）' $r.Code 200 $r.Body
+
+$r = Call DELETE '/api/toolkit/cache/roles' $null $Token
+Check 'DELETE 清空缓存' $r.Code 200 $r.Body
+
+$r = Call GET '/api/toolkit/mapstruct/users/admin' $null $Token
+Check 'GET MapStruct 对象转换' $r.Code 200 $r.Body
+
+$r = Call GET '/api/toolkit/hutool' $null $Token
+Check 'GET Hutool 工具方法' $r.Code 200 $r.Body
+
+$r = Call GET '/api/toolkit/redis/demo-key?value=hello&ttl=60' $null $Token
+Check 'GET Redis 写入（无 Redis 时返回友好提示）' $r.Code 200 $r.Body
+
+$r = Call GET '/api/toolkit/scheduler/status' $null $Token
+Check 'GET 定时任务状态' $r.Code 200 $r.Body
+
+$r = Call GET '/api/toolkit/excel/products' $null $Token
+Check 'GET EasyExcel 导出（返回 xlsx）' $r.Code 200 $r.Body
+
+# ---------------------------------------------------------------------------
+Section '12. 接口文档（springdoc-openapi）'
+$r = Call GET '/v3/api-docs' $null $Token
+Check 'GET /v3/api-docs（OpenAPI 文档）' $r.Code 200 $r.Body
+
+# ---------------------------------------------------------------------------
 Write-Host ""
 Write-Host ("通过 {0} 项，失败 {1} 项" -f $script:Pass, $script:Fail) -ForegroundColor $(if ($script:Fail -eq 0) { 'Green' } else { 'Red' })
 if ($script:Fail -gt 0) { exit 1 }

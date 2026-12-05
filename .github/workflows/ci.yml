@@ -43,12 +43,20 @@ jobs:
           # 缓存 ~/.m2 里的依赖，避免每次重新下载
           cache: maven
 
-      - name: 恢复 mvnw 的可执行权限
-        run: chmod +x ./mvnw
+      - name: 打印工具版本
+        run: |
+          java -version
+          mvn -version
 
       - name: 编译 + 运行全部测试
         # verify = 编译 → 打包 → 跑测试（比 test 更完整，能顺带验证 jar 能打出来）
-        run: ./mvnw -B verify
+        #
+        # 【为什么这里用 mvn 而不是 ./mvnw】
+        # wrapper 脚本会先下载 Maven 发行版，而 GitHub 的 runner 镜像上 wget 在这台机上
+        # 会静默失败（脚本用 --quiet 把真实错误吞掉了，只留下一句 "wget: Failed to fetch"）。
+        # runner 镜像本身预装了 Maven 3.9.x，直接用它更稳。
+        # 本地开发仍推荐 ./mvnw，保证本地和 CI 的 Maven 版本一致。
+        run: mvn -B verify
 
       - name: 上传测试报告
         # always()：即使测试失败也要上传，否则最需要看报告的时候恰恰拿不到

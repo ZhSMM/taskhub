@@ -200,7 +200,8 @@ taskhub/
     │       ├── auth/                # 认证模块
     │       ├── user/                # 用户与角色模块
     │       ├── task/                # 任务模块（含状态机）
-    │       └── audit/               # 审计日志（AOP）
+    │       ├── audit/               # 审计日志（AOP）
+    │       └── toolkit/             # 常用框架实战：MyBatis-Plus / 缓存 / Redis / MapStruct / Hutool / EasyExcel / 定时任务
     ├── main/resources/
     │   ├── application.yml          # 主配置
     │   ├── application-dev.yml      # 开发配置（H2）
@@ -298,7 +299,73 @@ DELETE FROM biz_task; DELETE FROM biz_task_comment; DELETE FROM sys_audit_log;
 
 ---
 
-## 十、持续集成（CI）
+## 十一、常用框架实战（toolkit 模块）
+
+主体模块用的是最「官方」的 Spring Boot 写法；`modules/toolkit` 把国内实际项目里
+最常见的另外几种主流框架各演示一遍，让你横向对比「同一个需求，不同框架分别怎么写」。
+
+| 框架 | 解决什么问题 | 演示接口 | 关键看点 |
+|---|---|---|---|
+| **MyBatis-Plus** 3.5.19 | ORM 增强 | `GET /api/toolkit/mybatis-plus/products` | 条件构造器、分页插件、自动填充、乐观锁、逻辑删除 |
+| **Spring Cache + Caffeine** | 本地内存缓存 | `GET /api/toolkit/cache/roles/1` | `@Cacheable` / `@CacheEvict`，第二次请求走缓存 |
+| **Spring Data Redis** | 分布式缓存/存储 | `GET /api/toolkit/redis/{key}` | `RedisTemplate` 操作；本地没装 Redis 会返回友好提示 |
+| **MapStruct** 1.6.3 | 对象转换自动化 | `GET /api/toolkit/mapstruct/users/admin` | 编译期生成 Entity→VO 代码 |
+| **Hutool** 5.8.48 | 工具方法集合 | `GET /api/toolkit/hutool` | 日期/字符串/加密/脱敏 |
+| **EasyExcel** 4.0.3 | Excel 导入导出 | `GET /api/toolkit/excel/products` | 一行代码导出 xlsx |
+| **@Scheduled + @Async** | 定时任务与异步 | `GET /api/toolkit/scheduler/status` | 自定义有界线程池，避免默认线程池打爆机器 |
+
+### 为什么 MyBatis-Plus 也要讲
+
+很多人学 Java 后端只学 JPA，但国内企业后台**绝大多数用的是 MyBatis / MyBatis-Plus**。
+本工程把两套都放进来，你跑一遍就能感受到差别：
+
+| 维度 | Spring Data JPA（主体模块） | MyBatis-Plus（toolkit 模块） |
+|---|---|---|
+| 查询方式 | `Specification` 动态条件 / `@Query` JPQL | `LambdaQueryWrapper` 条件构造器 |
+| 字段名检查 | 编译期（JPQL 用属性名） | 编译期（Lambda 用方法引用） |
+| 分页 | `Pageable` + `Page<T>` | `Page<T>` + 分页插件 |
+| 逻辑删除 | `@SQLRestriction` 注解 | `@TableLogic` 注解 + 全局配置 |
+| 乐观锁 | `@Version`（Hibernate 内置） | `@Version` + 乐观锁插件 |
+| 常用 SQL | 框架生成 | 框架生成，复杂 SQL 自己写 |
+
+### 三个「容易踩坑」的配置说明
+
+1. **缓存用 Caffeine 而不是 Redis**：`application.yml` 里显式写了 `spring.cache.type: caffeine`。
+   因为 Redis 也在 classpath 上时，Boot 会优先选 Redis 做缓存管理器，而本地没装 Redis。
+   生产要换 Redis，只改这一行，**业务代码一行都不用动**。
+2. **Redis 健康检查被关掉**：`management.health.redis.enabled: false`，
+   否则没装 Redis 时 `/actuator/health` 会返回 503。
+3. **MyBatis-Plus 要用 Boot 4 专用坐标**：`mybatis-plus-spring-boot4-starter`。
+   老的 `mybatis-plus-spring-boot3-starter` 在 Boot 4 下自动配置不生效。
+
+### MapStruct 生成的代码在哪
+
+编译后看这个目录，能看到它自动生成的实现类：
+
+```
+target/generated-sources/annotations/com/example/taskhub/modules/toolkit/converter/UserConverterImpl.java
+```
+
+这正是「编译期生成代码」类框架的共同思路——**把易错的重复劳动交给编译器**。
+
+### 关于 Lombok
+
+Lombok（`@Data` / `@Slf4j` / `@Builder`）是国内最常见的库之一，但它靠注解处理器
+在编译期改写字节码，代码在 IDE 里「看不见」，对刚入门的人反而增加理解成本，
+所以本工程<b>没有引入</b>。等你熟悉了 IDEA 的插件和反射机制，可以自己加：
+
+```xml
+<dependency>
+    <groupId>org.projectlombok</groupId>
+    <artifactId>lombok</artifactId>
+    <version>1.18.48</version>
+    <scope>provided</scope>
+</dependency>
+```
+
+---
+
+## 十二、持续集成（CI）
 
 推送到 `main` 或提 PR 时，GitHub Actions 会在 Ubuntu + JDK 21 上自动跑一遍编译和测试：
 
@@ -317,6 +384,6 @@ DELETE FROM biz_task; DELETE FROM biz_task_comment; DELETE FROM sys_audit_log;
 
 ---
 
-## 十一、许可证
+## 十三、许可证
 
 [MIT](LICENSE) —— 可自由用于学习、二次开发和商业项目，保留版权声明即可。

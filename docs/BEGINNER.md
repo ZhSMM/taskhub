@@ -213,6 +213,88 @@ AuthenticationManager.authenticate(用户名, 密码)
 
 ---
 
+## 二·五、常用框架速览（modules/toolkit）
+
+主体模块是最标准的 Spring Boot 写法。toolkit 模块把国内项目里最常见的另外几种框架
+各演示一遍，每个都只用了最核心的那一个能力，方便你快速建立「这个框架是干嘛的」印象。
+
+### MyBatis-Plus —— 让你少写 SQL
+
+**它解决什么问题**：JPA 帮你生成 SQL，但真要写复杂统计 SQL 时大家还是回到 MyBatis。
+MyBatis-Plus 在 MyBatis 上加了一层：条件构造器、分页、逻辑删除、自动填充、乐观锁
+全都有现成实现。
+
+**本工程哪里**：`modules/toolkit/mybatisplus/`
+- 条件构造器：`DemoProductService#page` 里的 `LambdaQueryWrapper`
+  ——「传了才加条件」，字段名用方法引用（`DemoProduct::getName`），改字段名编译期就报错；
+- 分页：`MybatisPlusConfig` 里注册 `PaginationInnerInterceptor`；
+- 自动填充：`DemoMetaObjectHandler` —— insert 时自动填创建时间；
+- 乐观锁：`@Version` + `OptimisticLockerInnerInterceptor`。
+
+**⚠️ 两个版本坑（网上教程基本没提）**：
+1. Spring Boot 4 必须换坐标：`mybatis-plus-spring-boot4-starter`，
+   老的 `mybatis-plus-spring-boot3-starter` 自动配置不生效；
+2. MyBatis-Plus **3.5.9 起**，分页插件被拆到了独立模块 `mybatis-plus-jsqlparser`，
+   少了这个依赖，`PaginationInnerInterceptor` 这个类根本不存在。
+
+### Spring Cache + Caffeine —— 读多写少就缓存
+
+**它解决什么问题**：角色、字典、配置这类数据查得多但几乎不变，每次都查库是浪费。
+
+**本工程哪里**：`modules/toolkit/cache/RoleCacheService.java`
+- `@Cacheable`：有缓存返回缓存，没有就查库并缓存；
+- `@CacheEvict`：数据改了要删缓存；
+- 实现用 Caffeine（纯内存），换成 Redis 只改 `spring.cache.type` 一行。
+
+**⚠️ 坑**：Redis 也在 classpath 上时，Boot 会优先选 Redis 做缓存管理器。
+本地没装 Redis 就必须显式写 `spring.cache.type: caffeine`，否则一调缓存就报错。
+
+### Spring Data Redis —— 分布式缓存 / 存储
+
+**本工程哪里**：`modules/toolkit/redis/RedisDemoService.java`。
+本地没装 Redis 时接口会返回友好提示而不是 500（因为连接是懒加载的）。
+
+### MapStruct —— 编译期生成对象转换
+
+**它解决什么问题**：Entity → VO 搬字段是最容易漏的代码，漏一个前端就拿不到值。
+MapStruct 在编译期生成实现类，字段对不上直接编译失败。
+
+**本工程哪里**：`modules/toolkit/converter/UserConverter.java`。
+生成结果在 `target/generated-sources/annotations/` 下，翻开看看就知道它替你写了什么。
+
+### Hutool —— 工具方法集合
+
+日期格式化、字符串处理、加密脱敏、随机数……JDK 里都能写，但 API 又长又难记。
+Hutool 把它们收成了短方法。**本工程哪里**：`modules/toolkit/util/HutoolDemoService.java`。
+
+### EasyExcel —— Excel 导入导出
+
+比原生 POI 简单得多：定义一个带 `@ExcelProperty` 的行模型类，然后 `doWrite(list)`。
+**本工程哪里**：`modules/toolkit/excel/`。
+
+### @Scheduled + @Async —— 定时任务与异步
+
+- `@Scheduled(fixedDelay = 30_000)`：每 30 秒执行一次（上次执行完再等 30 秒）；
+- `@Async("toolkitExecutor")`：丢到指定线程池执行，方法立刻返回。
+
+**⚠️ 两个坑**：
+1. `@Async` 默认用 `SimpleAsyncTaskExecutor`，**每来一个任务新建一个线程**，
+   高并发会打爆机器。业务里必须自己配一个有界线程池（见 `ToolkitSchedulingConfig`）。
+2. `@Async` / `@Scheduled` 都靠 Spring 代理实现，**同类内部自调用不生效**。
+
+### 怎么试用
+
+```bash
+# 先登录拿 Token
+curl -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" -d '{"username":"admin","password":"123456"}'
+
+# 看所有演示框架和对应接口
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/toolkit/index
+```
+
+---
+
 ## 三、想改 X，就动这里
 
 | 想改的东西 | 改哪个文件 |
@@ -285,6 +367,10 @@ AuthenticationManager.authenticate(用户名, 密码)
 | `JWT expired` | Token 过期 | 重新登录；或调大 `jwt.expire-seconds` |
 | `could not find method` / 编译不过 | 照着 Boot 3 的教程写 | 看 README 第八节的对照表 |
 | `Cannot invoke "xxx" because it is null` | `@Autowired` 字段注入 + 测试没起容器 | 改构造器注入；或给测试加 `@SpringBootTest` |
+| `cannot find symbol: class PaginationInnerInterceptor` | MyBatis-Plus 3.5.9+ 把分页插件拆到了独立模块 | 加依赖 `com.baomidou:mybatis-plus-jsqlparser` |
+| `cannot find symbol: class DigestUtil` | Hutool 的加密工具在 crypto 包下 | 改成 `cn.hutool.crypto.digest.DigestUtil` |
+| `RedisConnectionFailureException` | 本地没装 Redis | 属正常现象（demo 会返回友好提示）；要真用就装 Redis |
+| `wget: Failed to fetch ...apache-maven-...-bin.zip` | CI 机器上 wrapper 下载 Maven 失败 | CI 改用预装的 `mvn`，本地仍用 `./mvnw` |
 
 ---
 
