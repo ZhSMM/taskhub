@@ -1,22 +1,26 @@
 # TaskHub —— Spring Boot 4 后台示例系统 · 设计文档
 
-> 文档版本：v1.1 ｜ 编写日期：2026-12-03 ｜ 状态：**设计已落地，代码可运行**
+> 文档版本：v1.2 ｜ 编写日期：2026-12-05 ｜ 状态：**设计已落地，代码可运行并已推送 GitHub**
 > 目标读者：想系统学一遍 Java 后端的企业后台示例工程
+> 仓库地址：https://github.com/ZhSMM/taskhub
 
 ---
 
 ## 0.1 实现落地记录（设计与代码的差异说明）
 
-工程已按本文档实现并验证通过（62 个主源文件 + 4 个测试类，20 项测试全绿，25 项接口冒烟测试全过）。
-实现过程中有 5 处与初稿不同，记录在此，避免「文档说一套、代码做一套」：
+工程已按本文档实现并验证通过（**78 个主源文件 + 4 个测试类，20 项测试全绿，38 项接口冒烟测试全过**，
+GitHub Actions CI 已通过）。实现过程中有 8 处与初稿不同，记录在此，避免「文档说一套、代码做一套」：
 
 | 项 | 初稿设计 | 实际实现 | 原因 |
 |---|---|---|---|
 | Jackson 配置 | 计划新增 `config/JacksonConfig.java` | **未引入** | Jackson 3 的默认行为已满足需求（ISO-8601 时间、忽略未知字段），少一个配置类少一份心智负担 |
 | `@EnableJpaAuditing` | 写在启动类上 | 独立为 `config/JpaAuditingConfig.java` | 写在启动类上会导致 `@WebMvcTest` 切片测试被迫加载 JPA 元模型，报 "JPA metamodel must not be empty" |
-| 接口文档 | 计划用 springdoc-openapi | **未引入**，改为 `README.md` 接口清单 + `scripts/smoke-test.ps1` | springdoc 对 Spring Boot 4 的兼容版本不稳定；学习工程里手写清单更直观，也少一层依赖 |
+| 接口文档 | 计划用 springdoc-openapi | 已引入 `springdoc-openapi-starter-webmvc-ui` 3.2.1 | 验证过与 Boot 4.2 兼容，`/swagger-ui.html` 与 `/v3/api-docs` 均可用 |
 | 建表 SQL | MySQL 方言（列内联 `COMMENT`） | 改成 **H2 / MySQL 通用写法** | H2 不认 MySQL 的列内联 COMMENT；索引用独立的 `CREATE INDEX` 语句 |
-| 验证方式 | 计划写接口测试 | 增加 `scripts/smoke-test.ps1`（25 项） | 补一层「真实 HTTP 调用」验证，覆盖启动脚本之外的整条链路 |
+| 验证方式 | 计划写接口测试 | 增加 `scripts/smoke-test.ps1`（**38 项**） | 补一层「真实 HTTP 调用」验证，覆盖启动脚本之外的整条链路 |
+| 常用框架 | 未纳入设计范围 | **新增 `modules/toolkit` 模块**，演示 7 个主流框架 | 见下方第 12 节 |
+| CI 工具链 | 计划在 CI 里跑 `./mvnw` | 改用 runner 预装的 `mvn` | runner 镜像上的 `wget` 下载 Maven 发行版会静默失败；本地仍用 `./mvnw` |
+| Lombok | 未提及 | **仍然不引入**，只在文档里讲清用法与取舍 | Lombok 靠注解处理器改写字节码，代码在 IDE 里「看不见」，对入门不友好 |
 
 此外新增了初稿没有的两项能力：**统一 traceId**（`common/web/TraceIdFilter.java` + MDC）
 和**乐观锁冲突的 409 映射**（`GlobalExceptionHandler`）。
@@ -455,25 +459,53 @@ biz_task ──< biz_task_comment
 5. `docs/design.html` 可视化设计页
 6. `.gitignore`（排除 `target/`、IDE 配置、`.env`）
 
-**验收标准**
+**验收标准（实测结果）**
 
-- [ ] `mvn clean test` 全部通过
-- [ ] `mvn spring-boot:run` 启动后，Swagger UI 可访问且所有接口可点通
-- [ ] 未登录访问受保护接口返回 401 且 JSON 结构符合规范
-- [ ] 传错参数返回统一错误码与可读提示，不出现堆栈
-- [ ] 任务状态流转非法时返回 409 且说明原因
-- [ ] 并发更新同一任务触发乐观锁异常并被正确转成 409
-- [ ] 每个 Java 文件都有文件头注释说明"在架构中的位置"和"用到的 API"
+- [x] `mvn clean test` 全部通过 —— **20 项测试全绿**（单元 11 + 切片 4 + 集成 5）
+- [x] `mvn spring-boot:run` / `java -jar` 启动后，Swagger UI 可访问且所有接口可点通
+- [x] 未登录访问受保护接口返回 401 且 JSON 结构符合规范
+- [x] 传错参数返回统一错误码与可读提示，不出现堆栈
+- [x] 任务状态流转非法时返回 409 且说明原因
+- [x] 并发更新同一任务触发乐观锁异常并被正确转成 409
+- [x] 每个 Java 文件都有文件头注释说明"在架构中的位置"和"用到的 API"
+- [x] `scripts/smoke-test.ps1` **38 项真实 HTTP 冒烟测试全部通过**
+- [x] GitHub Actions CI 在 main 分支上通过（Ubuntu + JDK 21）
 
 ---
 
-## 15. 待你确认的选型分支
+## 15. 已确认的选型
 
-实现前有 3 个会**实质影响代码写法**的选择，需要你拍板（其余我按上面的推荐直接定）：
+实现前的三个分支，最终全部采纳推荐项：
 
-1. **业务主题**：TaskHub 任务工单（推荐）/ 订单商城后台 / 图书管理 / 学生成绩
-2. **持久层**：Spring Data JPA（推荐）/ MyBatis-Plus / Spring JDBC 模板
-3. **版本线**：Spring Boot 4.2.0（最新，教程少但对口当前企业）+（推荐）/ Spring Boot 3.5.16（教程最多，已过开源支持期）
+1. **业务主题**：**TaskHub 任务工单** —— 状态机 + 指派 + 评论 + 行级权限，业务复杂度刚好覆盖后台通用能力
+2. **持久层**：**Spring Data JPA 为主**（`modules/user`、`modules/task`、`modules/audit`），
+   另在 `modules/toolkit` 用 **MyBatis-Plus** 做同题对比演示
+3. **版本线**：**Spring Boot 4.2.0** —— 当前最新 GA，对口企业现状
+
+---
+
+## 16. 常用框架实战模块（modules/toolkit）
+
+初稿只设计了主体模块。落地时额外加了一个 `toolkit` 模块，
+把国内实际项目里最常见的框架各演示一遍，方便横向对比：
+
+| 框架 | 版本 | 解决什么问题 | 演示接口 |
+|---|---|---|---|
+| MyBatis-Plus | 3.5.19（Boot 4 专用 starter） | ORM 增强：条件构造器 / 分页 / 自动填充 / 乐观锁 / 逻辑删除 | `/api/toolkit/mybatis-plus/*` |
+| Spring Cache + Caffeine | 随 Boot 4.2.0 | 本地内存缓存 | `/api/toolkit/cache/*` |
+| Spring Data Redis | 随 Boot 4.2.0 | 分布式缓存与存储 | `/api/toolkit/redis/*` |
+| MapStruct | 1.6.3 | 编译期生成 Entity→VO 转换代码 | `/api/toolkit/mapstruct/*` |
+| Hutool | 5.8.48 | 日期 / 字符串 / 加密 / 脱敏工具集 | `/api/toolkit/hutool` |
+| EasyExcel | 4.0.3 | Excel 导入导出 | `/api/toolkit/excel/*` |
+| @Scheduled + @Async | Spring 内置 | 定时任务与异步线程池 | `/api/toolkit/scheduler/*` |
+
+**实现中踩到的三个版本坑**（已写进 README 与 BEGINNER.md）：
+
+1. MyBatis-Plus 在 Boot 4 下必须用 `mybatis-plus-spring-boot4-starter`，老坐标自动配置不生效；
+2. MyBatis-Plus **3.5.9 起**把基于 JSqlParser 的分页插件拆到独立模块
+   `mybatis-plus-jsqlparser`，缺这个依赖 `PaginationInnerInterceptor` 类根本不存在；
+3. Redis 只要在 classpath 上，Spring Boot 就会**优先**用它做缓存管理器，
+   本地没装 Redis 时必须显式写 `spring.cache.type: caffeine`。
 
 ---
 
@@ -483,7 +515,7 @@ biz_task ──< biz_task_comment
 |---|---|
 | 数据库连接、端口、日志级别 | `application.yml` / `application-dev.yml` |
 | 建表结构 | `src/main/resources/db/migration/V*.sql` |
-| 演示账号与数据 | `src/main/resources/data.sql` |
+| 演示账号与数据 | `config/DataSeeder.java` |
 | 统一响应格式 | `common/api/Result.java` |
 | 错误码 | `common/api/ErrorCode.java` |
 | 异常怎么转成响应 | `common/exception/GlobalExceptionHandler.java` |
