@@ -95,6 +95,18 @@
         </dependency>
 
         <!--
+          HTTP 客户端：RestClient（Spring Framework 6.1+ 推出的同步 HTTP 客户端，
+          是 RestTemplate 的现代替代品，API 更简洁、默认走 JDK HttpClient）。
+          Spring Boot 4 把自动配置拆到了独立模块 spring-boot-restclient，
+          所以要用这个 starter，而不是自己 new RestClient()。
+          modules/github 模块靠它调 GitHub REST API 与 GraphQL API。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-restclient</artifactId>
+        </dependency>
+
+        <!--
           【真实部署踩坑 · 必读】Flyway 10 起把「各数据库的支持」拆成了独立模块：
           flyway-core 里只剩通用逻辑，MySQL 的实现搬到了 flyway-mysql。
           少了这个依赖，H2 开发时一切正常，一旦切到真 MySQL，启动就直接失败：

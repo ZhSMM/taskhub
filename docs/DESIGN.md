@@ -1,6 +1,6 @@
 # TaskHub —— Spring Boot 4 后台示例系统 · 设计文档
 
-> 文档版本：v1.3 ｜ 编写日期：2026-12-05 ｜ 状态：**设计已落地，代码可运行并已推送 GitHub，已在 MySQL 8.4.9 上实测通过**
+> 文档版本：v1.4 ｜ 编写日期：2026-12-05 ｜ 状态：**设计已落地，代码可运行并已推送 GitHub，已在 MySQL 8.4.9 与真实 GitHub API 上完成实测**
 > 目标读者：想系统学一遍 Java 后端的企业后台示例工程
 > 仓库地址：https://github.com/ZhSMM/taskhub
 
@@ -8,8 +8,9 @@
 
 ## 0.1 实现落地记录（设计与代码的差异说明）
 
-工程已按本文档实现并验证通过（**78 个主源文件 + 4 个测试类，20 项测试全绿，38 项接口冒烟测试全过**，
-GitHub Actions CI 已通过，**并已在真实 MySQL 8.4.9 上完成部署验证**）。实现过程中有 9 处与初稿不同，记录在此，避免「文档说一套、代码做一套」：
+工程已按本文档实现并验证通过（**103 个主源文件 + 7 个测试类，43 项测试全绿，44 项接口冒烟测试全过**，
+GitHub Actions CI 已通过，**并已在真实 MySQL 8.4.9 与真实 GitHub API 上完成部署与集成验证**）。
+实现过程中有 10 处与初稿不同，记录在此，避免「文档说一套、代码做一套」：
 
 | 项 | 初稿设计 | 实际实现 | 原因 |
 |---|---|---|---|
@@ -17,11 +18,12 @@ GitHub Actions CI 已通过，**并已在真实 MySQL 8.4.9 上完成部署验�
 | `@EnableJpaAuditing` | 写在启动类上 | 独立为 `config/JpaAuditingConfig.java` | 写在启动类上会导致 `@WebMvcTest` 切片测试被迫加载 JPA 元模型，报 "JPA metamodel must not be empty" |
 | 接口文档 | 计划用 springdoc-openapi | 已引入 `springdoc-openapi-starter-webmvc-ui` 3.2.1 | 验证过与 Boot 4.2 兼容，`/swagger-ui.html` 与 `/v3/api-docs` 均可用 |
 | 建表 SQL | MySQL 方言（列内联 `COMMENT`） | 改成 **H2 / MySQL 通用写法** | H2 不认 MySQL 的列内联 COMMENT；索引用独立的 `CREATE INDEX` 语句 |
-| 验证方式 | 计划写接口测试 | 增加 `scripts/smoke-test.ps1`（**38 项**） | 补一层「真实 HTTP 调用」验证，覆盖启动脚本之外的整条链路 |
+| 验证方式 | 计划写接口测试 | 增加 `scripts/smoke-test.ps1`（**44 项**） | 补一层「真实 HTTP 调用」验证，覆盖启动脚本之外的整条链路 |
 | 常用框架 | 未纳入设计范围 | **新增 `modules/toolkit` 模块**，演示 7 个主流框架 | 见下方第 12 节 |
 | CI 工具链 | 计划在 CI 里跑 `./mvnw` | 改用 runner 预装的 `mvn` | runner 镜像上的 `wget` 下载 Maven 发行版会静默失败；本地仍用 `./mvnw` |
 | Lombok | 未提及 | **仍然不引入**，只在文档里讲清用法与取舍 | Lombok 靠注解处理器改写字节码，代码在 IDE 里「看不见」，对入门不友好 |
 | **Flyway 依赖** | 以为 `spring-boot-starter-flyway` 就够 | **补加 `org.flywaydb:flyway-mysql`** | Flyway 10+ 把各数据库支持拆成独立模块；缺它连 MySQL 启动直接报 `Unsupported Database: MySQL 8.4`。**H2 跑不出来，只有真连 MySQL 才暴露**——见下方第 17 节 |
+| **外部系统集成** | 未纳入设计范围 | **新增 `modules/github` 模块**，对接 GitHub REST + GraphQL + Webhook | 真实后台系统迟早要对接外部平台，这是最经典的例子；见下方第 18 节 |
 
 此外新增了初稿没有的两项能力：**统一 traceId**（`common/web/TraceIdFilter.java` + MDC）
 和**乐观锁冲突的 409 映射**（`GlobalExceptionHandler`）。
@@ -462,15 +464,19 @@ biz_task ──< biz_task_comment
 
 **验收标准（实测结果）**
 
-- [x] `mvn clean test` 全部通过 —— **20 项测试全绿**（单元 11 + 切片 4 + 集成 5）
+- [x] `mvn clean test` 全部通过 —— **43 项测试全绿**（单元 30 + 切片 4 + 集成 5 + GraphQL 4）
 - [x] `mvn spring-boot:run` / `java -jar` 启动后，Swagger UI 可访问且所有接口可点通
 - [x] 未登录访问受保护接口返回 401 且 JSON 结构符合规范
 - [x] 传错参数返回统一错误码与可读提示，不出现堆栈
 - [x] 任务状态流转非法时返回 409 且说明原因
 - [x] 并发更新同一任务触发乐观锁异常并被正确转成 409
 - [x] 每个 Java 文件都有文件头注释说明"在架构中的位置"和"用到的 API"
-- [x] `scripts/smoke-test.ps1` **38 项真实 HTTP 冒烟测试全部通过**
+- [x] `scripts/smoke-test.ps1` **44 项真实 HTTP 冒烟测试全部通过**
 - [x] GitHub Actions CI 在 main 分支上通过（Ubuntu + JDK 21）
+- [x] **在真实 MySQL 8.4.9 上部署验证通过**（Flyway V1~V3 从零建表、38 项冒烟测试全过、prod 冷启动 9.3s）
+- [x] **在真实 GitHub API 上集成验证通过**（REST / GraphQL / PUSH / PULL / Webhook 五条链路全部跑通）
+- [x] Webhook 签名校验：错误签名返回 HTTP 403，被篡改的请求体无法通过校验
+- [x] 同步不绕过业务规则：状态机不允许的流转被拦下并说明原因，不硬改数据
 
 ---
 
@@ -554,8 +560,8 @@ biz_task ──< biz_task_comment
 | `prod` 冷启动 | 成功（9.3 秒） |
 | `prod` 缺 `JWT_SECRET` | 按设计拒绝启动（`Could not resolve placeholder 'JWT_SECRET'`） |
 | `prod` 不建演示账号 | 确认（`DataSeeder` 带 `@Profile("dev")`） |
-| 38 项 HTTP 冒烟测试 | **38 通过 / 0 失败** |
-| 20 项测试 | 全绿（不受数据库影响） |
+| 44 项 HTTP 冒烟测试 | **44 通过 / 0 失败** |
+| 43 项测试 | 全绿（不受数据库影响） |
 | Actuator | `"db": {"details": {"database": "MySQL"}, "status": "UP"}` |
 | 逻辑删除 | `deleted=1` 落库，接口查询 404 |
 | 乐观锁 | `version` 0 → 5 |
@@ -601,3 +607,96 @@ H2 能跑通 ≠ MySQL 能跑通。本工程里同类风险点还有：
 完整的可复制粘贴步骤见 [`README.md` 第十章](../README.md#十mysql-8-真实部署验证实测)：
 含绿色版 MySQL 的下载 / 校验 / 解压 / 初始化 / 启动命令、`my.ini` 模板、
 建库建号 SQL、prod 环境变量清单、生产环境手工建管理员的 SQL、部署检查清单。
+
+---
+
+## 18. GitHub 集成模块（modules/github）
+
+### 18.1 要解决什么问题
+
+真实的企业后台系统，迟早要对接外部平台。GitHub 是最经典的例子：
+把内部工单同步成 GitHub Issue、把仓库活跃度做进后台看板、
+接收 GitHub 的事件回调（Webhook）。这一节记录该模块的设计与实测结论。
+
+### 18.2 分层结构
+
+```
+modules/github/
+├── config/GithubProperties.java      # @ConfigurationProperties(prefix = "github")
+├── config/GithubClientConfig.java    # 两个 RestClient：REST（snake_case）/ GraphQL（camelCase）
+├── controller/GithubController.java  # 14 个接口
+├── dto/                              # 14 个 record，全部只读
+├── entity/GithubIssueLink.java       # 任务↔Issue 关联关系
+├── repository/GithubIssueLinkRepository.java
+└── service/
+    ├── GithubApiService.java         # REST 调用 + 错误翻译
+    ├── GithubGraphqlService.java     # GraphQL 查询
+    ├── GithubDashboardService.java   # 看板聚合
+    ├── GithubIssueSyncService.java   # 双向同步
+    └── GithubWebhookService.java     # 签名校验 + 事件处理
+```
+
+### 18.3 三个关键设计决策
+
+**决策一：任务↔Issue 用独立关联表，不在 `biz_task` 上加字段。**
+
+| 方案 | 后果 |
+|---|---|
+| 在 `biz_task` 加 `github_issue_number` 字段 | task 模块从此「知道 GitHub 的存在」，与外部系统耦合 |
+| **独立 `github_issue_link` 表** ✅ | task 模块零改动；将来换 Jira / 禅道只改关联表内容 |
+
+**决策二：REST 与 GraphQL 用两个独立的 `RestClient`。**
+
+| | REST API | GraphQL API |
+|---|---|---|
+| 字段风格 | snake_case（`stargazers_count`） | camelCase（`stargazerCount`） |
+| 错误表达 | HTTP 4xx/5xx | HTTP 200 + 响应体 `errors` 数组 |
+| 地址 | `baseUrl` + 相对路径 | 完整绝对地址（不能用 `baseUrl` + `.uri("/")`，会被重置成根目录 → 404） |
+| JSON 命名策略 | `SNAKE_CASE` | 默认（camelCase） |
+
+**决策三：同步不绕过状态机。**
+
+GitHub 只有 open/closed 两态，任务有五态。同步时遇到状态机不允许的流转
+（如 `TODO → DONE`），**不硬改**，保留原状态并在结果里说明，把决定权留给人。
+
+### 18.4 实测结论
+
+在真实 `ZhSMM/taskhub` 仓库上跑通：
+
+| 验证项 | 结果 |
+|---|---|
+| 仓库 / 提交 / 额度接口 | 全部返回真实数据，snake_case 映射正确 |
+| GraphQL 概览 | `viewer=ZhSMM`、`commitCount=5`（与实际提交数一致） |
+| PUSH | 真实创建 GitHub Issue，关联记录与 DIFF 均正确 |
+| PULL | 从 Issue 拉回本地，标题的 `[优先级] ` 前缀被正确剥离 |
+| Webhook（错误签名） | HTTP 403 拒绝 |
+| Webhook（正确签名） | 处理成功，任务按状态机规则更新 |
+| Webhook（状态机不允许） | `TODO → DONE` 被拦下并记录日志，不硬改 |
+
+### 18.5 实测中暴露的 5 个坑
+
+| 坑 | 现象 | 根因 | 修法 |
+|---|---|---|---|
+| 1 | GitHub API 返回 403 | 缺 `User-Agent` 头（GitHub 强制要求） | 客户端统一加默认头 |
+| 2 | GraphQL 字段全是 null | REST 用 snake_case、GraphQL 用 camelCase，套错命名策略 | 两个客户端用两个 JsonMapper |
+| 3 | GraphQL 请求 404 | `baseUrl(...)` + `.uri("/")` 把路径重置回站点根目录 | GraphQL 客户端不设 baseUrl，用绝对地址 |
+| 4 | `ClassCastException: LinkedHashMap cannot be cast to GraphqlOverview` | `body(Class)` 拿不到泛型信息 | 改用 `body(new ParameterizedTypeReference<...>() {})` |
+| 5 | 更新 Issue 后标题被清空 | GitHub 的 PATCH 里出现 `"title": null` 会真的清空字段 | 用 `Map` 只 put 非 null 的值 |
+
+顺带发现：**Spring Framework 7 已删除 `bodyList(Class)`**，取列表只能用
+`body(new ParameterizedTypeReference<List<T>>() {})`。
+
+### 18.6 安全设计
+
+| 风险 | 措施 |
+|---|---|
+| Token 泄露 | 只走环境变量 `GITHUB_TOKEN`，任何接口都不返回它 |
+| Webhook 被伪造 | HMAC-SHA256 签名校验（`X-Hub-Signature-256`），用原始字节 + 常量时间比较 |
+| 普通用户乱写 | push / pull 限管理员（`@PreAuthorize("hasRole('ADMIN')")`） |
+| GitHub 不带 JWT | Webhook 端点在 `SecurityConfig` 里单独 `permitAll`，靠签名而非 Token 鉴权 |
+
+### 18.7 配套文档
+
+完整用法（PAT 生成、环境变量、接口清单、Webhook 配置、本地调试脚本）见
+[`README.md` 第十二章](../README.md#十二github-集成模块modulesgithub)；
+概念解释与安全常识见 [`BEGINNER.md` 的「二·六」节](BEGINNER.md)。

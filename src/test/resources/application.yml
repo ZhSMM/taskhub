@@ -35,6 +35,19 @@ jwt:
   expire-seconds: 7200
   issuer: taskhub
 
+# GitHub 模块的测试配置：token 留空，测试里不会真的去连 GitHub
+github:
+  api-url: https://api.github.com
+  graphql-url: https://api.github.com/graphql
+  token: ""
+  owner: ZhSMM
+  repo: taskhub
+  webhook-secret: ""
+  default-page-size: 20
+  connect-timeout-seconds: 5
+  read-timeout-seconds: 15
+  user-agent: TaskHub-Test
+
 logging:
   level:
     root: WARN

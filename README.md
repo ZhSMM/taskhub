@@ -19,6 +19,7 @@
 | 数据层 | Spring Data JPA + Hibernate + Flyway |
 | 数据库 | 开发：H2 内存库 ｜ 生产：MySQL 8（已实测 8.4.9 LTS） |
 | 安全 | Spring Security 7 + JWT |
+| 外部集成 | **GitHub REST API + GraphQL API + Webhook**（`modules/github`，已真连实测） |
 | 其它 | Bean Validation · AOP 审计日志 · Actuator · JUnit 5 + Mockito + MockMvc |
 
 ---
@@ -205,12 +206,13 @@ taskhub/
     │       ├── user/                # 用户与角色模块
     │       ├── task/                # 任务模块（含状态机）
     │       ├── audit/               # 审计日志（AOP）
-    │       └── toolkit/             # 常用框架实战：MyBatis-Plus / 缓存 / Redis / MapStruct / Hutool / EasyExcel / 定时任务
+    │       ├── toolkit/             # 常用框架实战：MyBatis-Plus / 缓存 / Redis / MapStruct / Hutool / EasyExcel / 定时任务
+    │       └── github/              # GitHub 集成：REST 看板 / GraphQL / Issue↔任务同步 / Webhook
     ├── main/resources/
     │   ├── application.yml          # 主配置
     │   ├── application-dev.yml      # 开发配置（H2）
     │   ├── application-prod.yml     # 生产配置（MySQL）
-    │   └── db/migration/V1__init.sql # Flyway 建表脚本
+    │   └── db/migration/            # Flyway 建表脚本（V1 基础表 / V2 演示表 / V3 GitHub 关联表）
     └── test/java/                   # 三层测试
 ```
 
@@ -229,6 +231,10 @@ mvn test -Dtest=TaskStatusMachineTest   # 只跑一个测试类
 | `UserServiceTest` | 单元（Mockito） | 重名拦截、密码哈希、逻辑删除 |
 | `TaskControllerTest` | 切片（`@WebMvcTest`） | 参数校验 → 400、业务异常 → 404、统一响应结构 |
 | `AuthIntegrationTest` | 集成（`@SpringBootTest`） | 登录 → Token → 鉴权全链路、401/403 |
+| `GithubApiServiceTest` | 单元（MockRestServiceServer） | REST 请求的 URL/参数/请求体、snake_case 映射、错误翻译 |
+| `GithubGraphqlServiceTest` | 单元（MockRestServiceServer） | GraphQL 请求体、`errors` 数组里的真错误 |
+| `GithubIssueSyncServiceTest` | 单元（Mockito） | push/pull 行为、状态映射、状态机拦截 |
+| `GithubWebhookServiceTest` | 单元（Mockito） | HMAC 签名校验（对/错/被篡改）、事件处理 |
 
 ---
 
@@ -267,6 +273,10 @@ DELETE FROM biz_task; DELETE FROM biz_task_comment; DELETE FROM sys_audit_log;
 **Q：日志里的 traceId 是干什么的**
 一次请求会打出多行日志，traceId 把它们串起来。用户报障时报这个 ID，
 就能用 `grep 3f2a9c1b` 一次捞出整条链路的日志。
+
+**Q：GitHub 相关的接口报「未配置 GitHub 凭证」**
+说明没设置 `GITHUB_TOKEN` 环境变量。这是刻意的——Token 只能走环境变量注入。
+详见[第十二章](#十二github-集成模块modulesgithub)。
 
 ---
 
@@ -322,7 +332,7 @@ DELETE FROM biz_task; DELETE FROM biz_task_comment; DELETE FROM sys_audit_log;
 | `prod` profile 冷启动 | 成功（9.3 秒） |
 | `prod` profile 缺 `JWT_SECRET` | **按设计拒绝启动**：`Could not resolve placeholder 'JWT_SECRET'` |
 | `prod` profile 不自动建演示账号 | 确认（`DataSeeder` 带 `@Profile("dev")`） |
-| **38 项 HTTP 冒烟测试** | **38 通过 / 0 失败**（含 401 / 403 / 409 / 400 分支） |
+| **44 项 HTTP 冒烟测试** | **44 通过 / 0 失败**（含 401 / 403 / 409 / 400 分支） |
 | 20 项单元 / 切片 / 集成测试 | 全绿（加不加 MySQL 都不影响） |
 | Actuator 健康检查 | `"db": {"details": {"database": "MySQL"}, "status": "UP"}` |
 | 逻辑删除 | 库里 `deleted=1`，接口再查返回 404 |
@@ -480,14 +490,14 @@ BCrypt 密文怎么来？用 Spring Security 的 `BCryptPasswordEncoder` 算一�
 ### 10.6 跑验证
 
 ```powershell
-# 冒烟测试（38 项，会发真实 HTTP 请求打接口）
+# 冒烟测试（44 项，会发真实 HTTP 请求打接口）
 pwsh -NoProfile -File .\scripts\smoke-test.ps1 http://localhost:8080
 ```
 
 实测输出：
 
 ```
-通过 38 项，失败 0 项
+通过 44 项，失败 0 项
 ```
 
 ### 10.7 这一章最大的收获：Flyway 少一个依赖
@@ -608,7 +618,239 @@ Lombok（`@Data` / `@Slf4j` / `@Builder`）是国内最常见的库之一，但�
 
 ---
 
-## 十二、持续集成（CI）
+---
+
+## 十二、GitHub 集成模块（modules/github）
+
+这个模块演示**「你的后台系统怎么和 GitHub 打交道」**——这是真实项目里非常常见的需求：
+把内部任务同步成 GitHub Issue、把仓库活跃度做进后台看板、接收 GitHub 的 Webhook 回调。
+
+> 本章内容全部来自**真连 GitHub API 的实测**（用本机 `gh` 登录的 token 跑通了每一个接口）。
+> 踩过的坑一个不落地写在 12.7 节，全是「不踩一次就不知道」的那种。
+
+### 12.1 模块能做什么
+
+| 能力 | 接口 | 看点 |
+|---|---|---|
+| **只读看板** | `GET /api/github/dashboard` | `RestClient` 调 REST API；一个接口聚合一屏数据（BFF 思路） |
+| 仓库详情 | `GET /api/github/repo` | snake_case → camelCase 字段映射 |
+| Issue / PR / 提交 / 贡献者 / 标签 | `GET /api/github/{issues,pulls,commits,contributors,labels}` | 分页参数、列表反序列化 |
+| API 调用额度 | `GET /api/github/rate-limit` | GitHub 有频率限制（未认证 60/小时，认证 5000/小时） |
+| **GraphQL** | `GET /api/github/graphql/overview` | 一次请求取多维数据；`errors` 数组里的真错误 |
+| **Issue ↔ 任务同步** | `POST /api/github/sync/{push,pull}` | 双向同步、状态映射、差异比对 |
+| **Webhook 接收** | `POST /api/github/webhook` | HMAC-SHA256 签名校验、原始字节、常量时间比较 |
+
+### 12.2 快速开始
+
+**第一步：生成 Personal Access Token（PAT）**
+
+GitHub 右上角头像 → **Settings** → **Developer settings** → **Personal access tokens** →
+**Tokens (classic)** → **Generate new token**：
+
+- 勾选 `repo`（读写 Issue / 提交）
+- 勾选 `read:org`（读组织信息，可选）
+- 有效期建议设 30~90 天，别设「永不过期」
+- 生成后**只显示一次**，立刻复制保存
+
+**第二步：注入环境变量（Token 绝不能进代码仓库）**
+
+```powershell
+$env:GITHUB_TOKEN       = 'ghp_xxxxxxxxxxxxxxxx'
+$env:GITHUB_OWNER       = 'ZhSMM'        # 默认值
+$env:GITHUB_REPO        = 'taskhub'      # 默认值
+$env:GITHUB_WEBHOOK_SECRET = '随便一个长字符串'   # 用 Webhook 时才需要
+```
+
+也可以用 `gh` CLI 已登录的 token：
+
+```powershell
+$env:GITHUB_TOKEN = (gh auth token)
+```
+
+**第三步：启动后调接口**
+
+```powershell
+# 登录拿 Token
+$login = Invoke-RestMethod -Uri 'http://localhost:8080/api/auth/login' -Method Post `
+  -ContentType 'application/json' -Body '{"username":"admin","password":"123456"}'
+$h = @{ Authorization = "Bearer $($login.data.token)" }
+
+# 看仓库看板
+Invoke-RestMethod -Uri 'http://localhost:8080/api/github/dashboard' -Headers $h
+```
+
+> **没配 Token 也不会崩**：模块会返回「未配置 GitHub 凭证，请设置环境变量 GITHUB_TOKEN」，
+> 业务错误码 `50001`。这一点和 toolkit 模块里「本地没装 Redis」的降级处理是一个思路。
+
+### 12.3 REST 和 GraphQL 怎么选
+
+| | REST API | GraphQL API |
+|---|---|---|
+| 入口 | `https://api.github.com/repos/{owner}/{repo}/...` | `https://api.github.com/graphql`（只有一个入口） |
+| 想要什么 | 一个 URL 对应一种资源 | 在请求体里写 GraphQL 查询语句 |
+| 字段风格 | **snake_case**（`stargazers_count`） | **camelCase**（`stargazerCount`） |
+| 错误表达 | HTTP 4xx / 5xx | **HTTP 仍然是 200**，错误在响应体的 `errors` 数组里 |
+| 适合 | 简单、固定的资源查询 | 一次要多个维度的聚合查询 |
+
+所以本模块给两个 API **建了两个独立的 RestClient**，JSON 命名策略也不一样（见 12.7）。
+
+### 12.4 Issue ↔ 任务同步怎么工作
+
+**关联关系存在一张独立表 `github_issue_link` 里**（Flyway V3 建表）：
+
+```
+biz_task.id ──1:1── github_issue_link.task_id
+                    ├─ repo_full_name   仓库全名
+                    ├─ issue_number     Issue 编号
+                    ├─ issue_state      open / closed
+                    ├─ sync_state       LINKED / SYNCED / LOCAL_AHEAD / REMOTE_AHEAD / CONFLICT
+                    └─ last_synced_at   上次同步时间
+```
+
+> **为什么不直接在 `biz_task` 上加两个字段？**
+> 因为那样 task 模块就要「知道 GitHub 的存在」。拆成关联表后，
+> 将来把同步目标换成 Jira、禅道，task 模块**一行都不用改**——这正是分层的价值。
+
+**状态映射**（GitHub 只有 open/closed 两态，任务有五态）：
+
+| 任务状态 | → GitHub Issue | GitHub Issue | → 任务状态 |
+|---|---|---|---|
+| `DONE` / `CANCELED` | `closed` | `closed` | `DONE` |
+| `TODO` / `DOING` / `REVIEW` | `open` | `open` | 保持当前状态 |
+
+**遇到状态机不允许的流转怎么办？**
+比如本地任务是 `TODO`，而远端 Issue 被关了（`TODO → DONE` 不合法），
+系统**不会硬改**，而是在同步结果里说明「不允许流转」，把决定权留给人。
+这正是工程里 `TaskStatusMachine` 的价值——同步不能绕过业务规则。
+
+**三个同步接口**：
+
+```bash
+# PUSH：把本地任务推成 GitHub Issue（已关联则更新）
+POST /api/github/sync/push/{taskId}
+
+# PULL：把 GitHub Issue 拉成本地任务（已关联则更新）
+POST /api/github/sync/pull/{issueNumber}
+
+# DIFF：只比对不改，列出「谁比谁新」
+GET /api/github/sync/diff
+```
+
+DIFF 的判断依据是「本地任务更新时间」和「远端 Issue 更新时间」
+分别跟「上次同步时间」比：
+
+| 情况 | 类型 | 该怎么办 |
+|---|---|---|
+| 只有本地更新 | `LOCAL_AHEAD` | 该 push |
+| 只有远端更新 | `REMOTE_AHEAD` | 该 pull |
+| 两边都更新 | `CONFLICT` | 人工决定 |
+| 都没更新 | `IN_SYNC` | 不用管 |
+
+### 12.5 配置 Webhook（接收 GitHub 的事件推送）
+
+**GitHub 侧**：仓库页 → **Settings** → **Webhooks** → **Add webhook** → **Webhook**：
+
+| 字段 | 填什么 |
+|---|---|
+| Payload URL | 你的应用地址，例如 `https://your-domain.com/api/github/webhook` |
+| Content type | `application/json` |
+| Secret | 随便设一个长字符串，**和应用的 `GITHUB_WEBHOOK_SECRET` 一致** |
+| Which events | 选 **Issues**（Individual events） |
+
+**应用侧**：`application.yml` 里配 `github.webhook-secret: ${GITHUB_WEBHOOK_SECRET:}`。
+
+**原理**：GitHub 每次推送都会用这个 secret 对请求体做一次 HMAC-SHA256，
+把结果放在 `X-Hub-Signature-256: sha256=<hex>` 头里。
+应用用同样的算法算一遍，对不上就拒绝——伪造请求的人因为没有 secret 就过不了这关。
+
+**本地怎么调试？** GitHub 没法往 `localhost` 发 webhook，
+所以本地用脚本模拟一次投递（签名自己算）：
+
+```powershell
+$secret = 'local-webhook-secret-for-verification'
+$body   = '{"action":"closed","issue":{"number":1,"state":"closed"},"repository":{"full_name":"ZhSMM/taskhub"}}'
+$bytes  = [System.Text.Encoding]::UTF8.GetBytes($body)
+$hm     = [System.Security.Cryptography.HMACSHA256]::new([System.Text.Encoding]::UTF8.GetBytes($secret))
+$sig    = 'sha256=' + ([BitConverter]::ToString($hm.ComputeHash($bytes))).Replace('-','').ToLower()
+
+Invoke-WebRequest -Uri 'http://localhost:8080/api/github/webhook' -Method Post `
+  -Headers @{ 'X-GitHub-Event'='issues'; 'X-Hub-Signature-256'=$sig } `
+  -Body $bytes -ContentType 'application/json'
+```
+
+### 12.6 本次实测结果
+
+在真实 `ZhSMM/taskhub` 仓库上跑出来的结果：
+
+| 验证项 | 结果 |
+|---|---|
+| 仓库详情 | `full_name=ZhSMM/taskhub`、`stars=0`、`license=MIT`、`language=Java` |
+| 提交记录 | 正确解析出 git 作者（`zhangs <1911472163@qq.com>`）与 GitHub 账号（`ZhSMM`）**两个不同的 author** |
+| API 额度 | `core limit=5000 remaining=4992`（带 token 才是 5000，未认证只有 60） |
+| GraphQL 概览 | `viewer=ZhSMM`、`commitCount=5`（与仓库实际提交数一致） |
+| PUSH | 真实创建 Issue → https://github.com/ZhSMM/taskhub/issues/1 ，链接与 DIFF 均正确 |
+| PULL | 从 Issue 拉回本地，任务标题按 `[优先级] ` 前缀正确剥离 |
+| Webhook（错误签名） | **HTTP 403 拒绝** |
+| Webhook（正确签名） | 处理成功，本地任务状态按状态机规则更新（`DOING → DONE`） |
+| Webhook（状态机不允许） | `TODO → DONE` 被拦下并记录日志，**不硬改** |
+
+> 验证结束后，测试用的 Issue、任务、关联记录都已清理，仓库保持干净。
+
+### 12.7 踩到的 5 个坑（全是真的）
+
+**坑 1：不带 `User-Agent` 直接 403**
+
+GitHub 强制要求请求带 UA（为了识别客户端和做限流）。
+本模块在 `GithubClientConfig` 里统一加了 `User-Agent`。
+「为什么我的 GitHub API 返回 403」这类帖子，一半的答案是漏了这个头。
+
+**坑 2：REST 是 snake_case，GraphQL 是 camelCase**
+
+用同一个命名策略会有一边全解析成 `null`：
+REST 的 `stargazers_count` 需要 `SNAKE_CASE` 策略映射成 `stargazersCount`，
+而 GraphQL 返回的本来就是 `stargazerCount`，套上 `SNAKE_CASE` 反而对不上。
+**所以两个 API 必须用两个不同的 JsonMapper。**
+
+**坑 3：`baseUrl(...)` 配 `.uri("/")` 会把路径重置回站点根目录**
+
+GraphQL 客户端一开始写成 `baseUrl("https://api.github.com/graphql")` + `.uri("/")`，
+结果请求发到了 `https://api.github.com/` → **404**。
+解决办法：GraphQL 客户端不设 baseUrl，直接用完整绝对地址 `.uri(properties.getGraphqlUrl())`。
+
+**坑 4：`body(Class)` 拿不到泛型信息**
+
+```java
+// ❌ 这样写：data 字段会被塞成一个 LinkedHashMap，运行期强转直接 ClassCastException
+.body(GraphqlEnvelope.class)
+
+// ✅ 这样写：把泛型带上去，Jackson 才知道该解析成什么
+.body(new ParameterizedTypeReference<GraphqlEnvelope<GraphqlOverview>>() {})
+```
+
+顺带一提，**Spring Framework 7 已经把 `bodyList(Class)` 这个方法删了**，
+要取列表只能用 `body(new ParameterizedTypeReference<List<T>>() {})`。
+
+**坑 5：GitHub 的 PATCH 传了 null 会真的把字段清空**
+
+更新 Issue 时如果请求体里出现 `"title": null`，GitHub 会**把标题真的清空**。
+所以本模块用 `Map` 只 `put` 非 null 的字段，而不是直接传一个对象。
+
+> 另外两个安全相关的细节也写在了代码注释里：
+> **Webhook 必须用原始字节校验签名**（解析过再序列化算出来的签名一定不同），
+> **签名比较必须用常量时间算法**（`MessageDigest.isEqual`），否则能用响应时间侧信道逐字节猜签名。
+
+### 12.8 安全须知
+
+- Token 只在服务端使用，**任何接口都不会把它返回给前端**
+- Token 只走环境变量，**绝不进代码仓库**（`GITHUB_TOKEN` / `GITHUB_WEBHOOK_SECRET`）
+- 写操作（push / pull）限管理员（`@PreAuthorize("hasRole('ADMIN')")`）
+- Webhook 入口在 `SecurityConfig` 里单独 `permitAll`（GitHub 不带我们的 JWT），
+  身份验证完全靠 HMAC 签名
+- GitHub 的 `User-Agent` 里不要写敏感信息
+
+---
+
+## 十三、持续集成（CI）
 
 推送到 `main` 或提 PR 时，GitHub Actions 会在 Ubuntu + JDK 21 上自动跑一遍编译和测试：
 
@@ -632,6 +874,6 @@ Lombok（`@Data` / `@Slf4j` / `@Builder`）是国内最常见的库之一，但�
 
 ---
 
-## 十三、许可证
+## 十四、许可证
 
 [MIT](LICENSE) —— 可自由用于学习、二次开发和商业项目，保留版权声明即可。

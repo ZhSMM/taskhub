@@ -14,7 +14,7 @@ package com.example.taskhub.common.api;
  *   <li>{@code 403xx} —— 已认证但没权限</li>
  *   <li>{@code 404xx} —— 资源不存在</li>
  *   <li>{@code 409xx} —— 状态冲突：用户名重复、非法状态流转、并发修改</li>
- *   <li>{@code 500xx} —— 服务端异常（我们的 bug）</li>
+ *   <li>{@code 500xx} —— 服务端异常（我们的 bug，或第三方服务不可用）</li>
  * </ul>
  */
 public enum ErrorCode {
@@ -60,6 +60,12 @@ public enum ErrorCode {
 
     /** 角色下还有用户，不能删。 */
     ROLE_IN_USE(40905, "该角色下仍有用户，无法删除"),
+
+    /** 未配置 GitHub 凭证（缺少环境变量 GITHUB_TOKEN）。 */
+    GITHUB_NOT_CONFIGURED(50001, "未配置 GitHub 凭证，请设置环境变量 GITHUB_TOKEN 后重试"),
+
+    /** 调用 GitHub API 失败（网络不通、Token 无效、被限流等）。 */
+    GITHUB_REQUEST_FAILED(50002, "调用 GitHub API 失败"),
 
     /** 服务端内部错误兜底。 */
     INTERNAL_ERROR(50000, "系统内部错误");

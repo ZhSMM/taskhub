@@ -295,6 +295,66 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/toolkit/index
 
 ---
 
+## 二·六、GitHub 集成模块（modules/github）
+
+这一节讲**「你的后台系统怎么和 GitHub 打交道」**。
+如果你只想学 CRUD，这节可以先跳过；但只要你想做真实的企业后台，
+迟早要对接某个外部系统，GitHub 是最好的例子。
+
+### 三个概念先搞懂
+
+| 概念 | 是什么 | 在本工程哪里 |
+|---|---|---|
+| **PAT**（Personal Access Token） | GitHub 发给你的一串令牌，代表「以我的身份操作」 | 环境变量 `GITHUB_TOKEN` |
+| **REST / GraphQL** | GitHub 的两套查询方式，字段风格不一样 | 两个独立的 `RestClient` |
+| **Webhook** | GitHub 主动把事件推到你的服务器 | `POST /api/github/webhook` |
+
+### 为什么 Token 只能走环境变量
+
+Token 等同于你的账号密码。写进代码仓库 = 公开泄露（哪怕仓库是私有的，
+也可能因为成员离职、CI 日志、依赖扫描而外流）。
+所以本工程的做法是：**配置文件里只写 `${GITHUB_TOKEN:}`（读环境变量）**，
+没配就返回一句友好提示，**绝不因为「没配 Token」就启动失败**，
+更不会把 Token 打进日志或返回给前端。
+
+### 想改 X，就动这里（GitHub 模块）
+
+| 想改的东西 | 改哪个文件 |
+|---|---|
+| GitHub 地址、默认仓库、超时 | `modules/github/config/GithubProperties.java` + `application.yml` |
+| 请求头（UA / Accept / API 版本） | `modules/github/config/GithubClientConfig.java` |
+| 调用哪个 GitHub 接口 | `modules/github/service/GithubApiService.java` |
+| GraphQL 查询语句 | `modules/github/service/GithubGraphqlService.java` 的 `OVERVIEW_QUERY` |
+| 同步规则、状态映射 | `modules/github/service/GithubIssueSyncService.java` |
+| Webhook 签名校验 | `modules/github/service/GithubWebhookService.java` |
+| 任务↔Issue 的关联表 | `src/main/resources/db/migration/V3__github_issue_link.sql` |
+
+### 三个必须记住的安全常识
+
+1. **Webhook 是公开入口**，必须验签名（HMAC-SHA256），否则谁都能伪造「Issue 被关了」的事件。
+2. **验签必须用原始字节**：把 JSON 解析成对象再序列化回去，字节变了，签名必然对不上。
+3. **签名比较要用常量时间算法**（`MessageDigest.isEqual`），否则能用响应时间逐字节猜出正确签名。
+
+### 怎么试用
+
+```bash
+# 1. 设 token（没有就去 GitHub 设置页生成，勾选 repo 权限）
+export GITHUB_TOKEN=ghp_xxxxxxxx
+export GITHUB_OWNER=ZhSMM
+export GITHUB_REPO=taskhub
+
+# 2. 启动应用后登录
+curl -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" -d '{"username":"admin","password":"123456"}'
+
+# 3. 看仓库看板
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/github/dashboard
+```
+
+细节和踩过的坑见 [README 第十二章](../README.md#十二github-集成模块modulesgithub)。
+
+---
+
 ## 三、想改 X，就动这里
 
 | 想改的东西 | 改哪个文件 |
@@ -313,6 +373,9 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/toolkit/index
 | 分页默认条数与上限 | `common/api/PageQuery.java` |
 | 允许的跨域来源 | `application.yml` 的 `app.cors.allowed-origins` |
 | 新增一个业务模块 | 照抄 `modules/task/`：entity/repository/service/controller/dto |
+| GitHub 接口地址与默认仓库 | `application.yml` 的 `github.*` |
+| GitHub 请求头与命名策略 | `modules/github/config/GithubClientConfig.java` |
+| Issue↔任务的同步规则 | `modules/github/service/GithubIssueSyncService.java` |
 
 ---
 
@@ -328,6 +391,9 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/toolkit/index
 8. `GET /api/tasks` 不带 Token 返回 401，`GET /api/audit-logs` 用普通用户的 Token 返回 403，区别在哪一层判定？
 9. `@SQLRestriction("deleted = false")` 加在实体上之后，Repository 的查询方法还需要手写这个条件吗？
 10. 为什么 `@WebMvcTest` 里要额外 mock 一个 `JwtTokenProvider`？
+11. GitHub 模块为什么要给 REST API 和 GraphQL API 建**两个** `RestClient`？
+12. Webhook 校验签名时，为什么必须用请求体的原始字节，不能用解析后的对象？
+13. 本地任务状态是 `TODO`，而 GitHub 上的 Issue 被关闭了，同步时会发生什么？
 
 <details>
 <summary><b>参考答案</b></summary>
@@ -349,6 +415,17 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/toolkit/index
 10. **因为 `@WebMvcTest` 切片会加载 Filter 类型的 Bean**（`JwtAuthenticationFilter` 是 Filter），
     但它依赖的 `JwtTokenProvider` 是普通组件、不在切片范围内，容器启动时会报
     "No qualifying bean of type JwtTokenProvider"。用 `@MockitoBean` 补上即可。
+11. **因为两个 API 的字段风格不一样。** GitHub 的 REST 返回 snake_case（`stargazers_count`），
+    GraphQL 返回 camelCase（`stargazerCount`，因为那是 schema 里定义的驼峰名）。
+    用同一个 JSON 命名策略，必然有一边全解析成 `null`。
+    顺带：GraphQL 的地址不能用 `baseUrl` + `.uri("/")` 拼，否则路径会被重置回根目录变成 404。
+12. **因为签名是对请求体逐字节算的。** 如果先让 Spring 把 JSON 解析成对象、再重新序列化，
+    空格、字段顺序、日期格式都可能变，算出来的 HMAC 必然对不上。
+    所以 Controller 里用 `@RequestBody byte[]` 拿到原始字节再交给服务层。
+13. **不会硬改，会被状态机拦下。** `TODO → DONE` 不在 `TaskStatusMachine` 允许的流转里
+    （`TODO` 只能到 `DOING` 或 `CANCELED`），所以同步逻辑保留原状态，
+    并在返回结果和服务端日志里说明「不允许流转」，把决定权留给人。
+    这正是「同步不能绕过业务规则」的体现。
 
 </details>
 
@@ -374,6 +451,11 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/toolkit/index
 | `Unsupported Database: MySQL 8.4` | Flyway 10+ 把 MySQL 支持拆到了独立模块，`flyway-core` 里没有 | 加依赖 `org.flywaydb:flyway-mysql`（**H2 跑不出来，只有连真 MySQL 才暴露**） |
 | `Host '127.0.0.1' is not allowed to connect` | MySQL 只建了 `root@localhost`，而客户端开了 `skip-name-resolve` | 关掉 `skip-name-resolve`，或给 `127.0.0.1` 单独建账号 |
 | `Could not resolve placeholder 'JWT_SECRET'` | `prod` profile 故意不给默认值 | 用环境变量注入 `JWT_SECRET`（这是设计，不是 bug） |
+| `Unsupported Database: MySQL 8.4` | Flyway 10+ 把 MySQL 支持拆到了独立模块，`flyway-core` 里没有 | 加依赖 `org.flywaydb:flyway-mysql`（**H2 跑不出来，只有连真 MySQL 才暴露**） |
+| `未配置 GitHub 凭证` | 没设 `GITHUB_TOKEN` 环境变量 | 设环境变量；不设也能跑其它功能（**这是设计，不是 bug**） |
+| GitHub API 返回 403 | ①漏了 `User-Agent` 头 ②超出频率限制 ③Token 权限不够 | 检查 `GithubClientConfig` 里的 UA；看 `GET /api/github/rate-limit` 剩余额度；确认 PAT 勾了 `repo` |
+| GraphQL 返回 200 但 `data` 是 null | GraphQL 的错误在 `errors` 数组里，不在 HTTP 状态码 | 看响应体的 `errors` 字段（本模块已自动检查并翻译成业务异常） |
+| `ClassCastException: LinkedHashMap cannot be cast to Xxx` | 用 `body(Xxx.class)` 读带泛型的响应 | 改用 `body(new ParameterizedTypeReference<Xxx<Yyy>>() {})` |
 
 ---
 

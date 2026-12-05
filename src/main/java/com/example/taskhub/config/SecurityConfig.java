@@ -87,6 +87,10 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/h2-console/**").permitAll()
                         // 接口文档公开（springdoc-openapi 生成的 Swagger UI）
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
+                        // GitHub Webhook 接收端必须放行：GitHub 推送事件时不会带我们的 JWT。
+                        // 它的身份验证靠 X-Hub-Signature-256 的 HMAC 签名（在 GithubWebhookService 里校验），
+                        // 签名不对的请求会被直接拒绝。
+                        .requestMatchers("/api/github/webhook").permitAll()
                         // 浏览器发起的预检请求直接放行
                         .requestMatchers(org.springframework.http.HttpMethod.OPTIONS, "/**").permitAll()
                         // 其余全部需要登录

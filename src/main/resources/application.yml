@@ -72,12 +72,40 @@ springdoc:
     tags-sorter: alpha
     operations-sorter: alpha
 
-# 自定义配置：@ConfigurationProperties(prefix = "jwt") 可以直接映射成 Java 对象
+# 自定义配置：@Value("${jwt.secret}") 直接把配置项注入到构造器参数。
+# （另一种写法是 @ConfigurationProperties(prefix = "jwt")，适合配置项多的情况，
+#   本工程的 modules/github 模块用的就是那种，见 GithubProperties。）
 jwt:
   # 生产环境务必用环境变量 JWT_SECRET 覆盖，不要把密钥写进代码仓库
   secret: ${JWT_SECRET:taskhub-dev-secret-please-change-it-in-production-0123456789}
   expire-seconds: 7200 # Token 有效期 2 小时
   issuer: taskhub
+
+# ============================================================================
+# GitHub 集成模块（modules/github）
+# ----------------------------------------------------------------------------
+# Token 只能通过环境变量注入，绝不能写进代码仓库。
+# 本机生成 PAT 的方式（GitHub 右上角头像 → Settings → Developer settings
+# → Personal access tokens → Tokens (classic)）：
+#   勾选 repo（读写 Issue/提交）、read:org，生成后复制一次性显示的 token。
+# 设置方法（PowerShell）：
+#   $env:GITHUB_TOKEN = 'ghp_xxxxxxxxxxxx'
+#   $env:GITHUB_OWNER = 'ZhSMM'
+#   $env:GITHUB_REPO   = 'taskhub'
+# 没有 Token 时本模块不会报错退出，而是返回「未配置 GitHub 凭证」的友好提示。
+# ============================================================================
+github:
+  api-url: https://api.github.com
+  graphql-url: https://api.github.com/graphql
+  token: ${GITHUB_TOKEN:}
+  owner: ${GITHUB_OWNER:ZhSMM}
+  repo: ${GITHUB_REPO:taskhub}
+  # Webhook 签名密钥：GitHub 仓库 Settings → Webhooks 里填的同一个 secret
+  webhook-secret: ${GITHUB_WEBHOOK_SECRET:}
+  default-page-size: 20
+  connect-timeout-seconds: 5
+  read-timeout-seconds: 15
+  user-agent: TaskHub-SpringBoot4-Demo
 
 logging:
   pattern:

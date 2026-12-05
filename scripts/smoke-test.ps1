@@ -13,6 +13,12 @@ $ErrorActionPreference = 'Stop'
 
 $Base = if ($args.Count -gt 0) { $args[0] } else { 'http://localhost:8080' }
 
+# 每次运行用带时间戳的用户名。
+# 原因：接 H2 内存库时脚本可以随便重复跑，但接 MySQL（持久库）时，
+# 上一次建出来的账号还在，再建同名账号会返回 409，脚本就会「假失败」。
+$UserSuffix = (Get-Date -Format 'HHmmss')
+$TestUser = "testuser$UserSuffix"
+
 $script:Pass = 0
 $script:Fail = 0
 
@@ -114,17 +120,17 @@ $r = Call GET '/api/roles' $null $Token
 Check 'GET /api/roles' $r.Code 200 $r.Body
 
 $r = Call POST '/api/users' @{
-        username  = 'testuser'
+        username  = $TestUser
         password  = '123456'
         nickname  = '测试用户'
-        email     = 'test@taskhub.dev'
+        email     = "test$UserSuffix@taskhub.dev"
         phone     = '13800000000'
         roleIds   = @(2)
     } $Token
 Check 'POST /api/users（管理员建号）' $r.Code 200 $r.Body
 
 $r = Call POST '/api/users' @{
-        username = 'testuser'; password = '123456'; nickname = '重复'
+        username = $TestUser; password = '123456'; nickname = '重复'
     } $Token
 Check 'POST /api/users（用户名重复）' $r.Code 409 $r.Body
 
@@ -230,6 +236,42 @@ Check 'GET EasyExcel 导出（返回 xlsx）' $r.Code 200 $r.Body
 Section '12. 接口文档（springdoc-openapi）'
 $r = Call GET '/v3/api-docs' $null $Token
 Check 'GET /v3/api-docs（OpenAPI 文档）' $r.Code 200 $r.Body
+
+# ---------------------------------------------------------------------------
+Section '13. GitHub 集成模块'
+$r = Call GET '/api/github/index' $null $Token
+Check 'GET /api/github/index（模块索引）' $r.Code 200 $r.Body
+
+# 凭证是否配置决定了后续接口的预期结果：
+#   配了 GITHUB_TOKEN → 真实调用 GitHub，期望 200
+#   没配             → 返回业务错误码 50001（HTTP 500），也是「符合预期」
+$hasToken = $false
+if ($r.Code -eq 200) {
+    try {
+        $idx = $r.Body | ConvertFrom-Json
+        $flag = $idx.data | Where-Object { $_.说明 -eq '已配置 GitHub 凭证' } | Select-Object -First 1
+        $hasToken = ($flag -and $flag.值 -eq '是')
+    } catch { $hasToken = $false }
+}
+Write-Host ("     GitHub 凭证已配置 = {0}" -f $hasToken) -ForegroundColor DarkGray
+
+$r = Call GET '/api/github/repo' $null $Token
+if ($hasToken) {
+    Check 'GET /api/github/repo（真实调 GitHub）' $r.Code 200 $r.Body
+    $r = Call GET '/api/github/issues?state=all&size=3' $null $Token
+    Check 'GET /api/github/issues（真实调 GitHub）' $r.Code 200 $r.Body
+    $r = Call GET '/api/github/rate-limit' $null $Token
+    Check 'GET /api/github/rate-limit（真实调 GitHub）' $r.Code 200 $r.Body
+    $r = Call GET '/api/github/graphql/overview' $null $Token
+    Check 'GET /api/github/graphql/overview（真实调 GitHub）' $r.Code 200 $r.Body
+} else {
+    Write-Host '     （未配置 GITHUB_TOKEN，跳过真实调用；下面验证「友好提示」是否正常）' -ForegroundColor Yellow
+    $r = Call GET '/api/github/repo' $null $Token
+    Check 'GET /api/github/repo（未配凭证时返回业务错误）' $r.Code 500 $r.Body
+}
+
+$r = Call GET '/api/github/sync/links' $null $Token
+Check 'GET /api/github/sync/links（同步关系）' $r.Code 200 $r.Body
 
 # ---------------------------------------------------------------------------
 Write-Host ""
